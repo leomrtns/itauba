@@ -48,6 +48,9 @@ live in `src/`. Split implementations carry their module prefix, such as
 [generated source map](docs/source-map.md) show which files implement each
 public interface. Include names and function signatures are unchanged.
 
+The [shared C layout guide](docs/c-style.md) explains the wider code/comments,
+compact control flow and reproducible formatter command used in both projects.
+
 ## Build and install
 
 The default build provides the C library and a native CPython package. It needs

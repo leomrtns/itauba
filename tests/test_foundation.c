@@ -1,8 +1,8 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file test_foundation.c
-    \brief Exercise the public Itauba and Curupixa numerical APIs together.
-    Both headers must coexist and their adapters must preserve dimensions,
-    recoverable failures and the previous explicit-state random sequence. */
+   \brief Exercise the public Itauba and Curupixa numerical APIs together.
+   Both headers must coexist and their adapters must preserve dimensions, recoverable failures and the previous explicit-state random
+   sequence. */
 #include <itauba/core.h>
 #include <numerics.h>
 #include <random_stream.h>
@@ -26,13 +26,12 @@ main (void)
   ita_rng rng;
   uint64_t shared = 0;
   ita_rng_seed (&rng, 0);
-  /* SplitMix64's first seed-zero output has the known word e220a8397b1dcdaf.
-     Itauba uses its upper 52 bits at the midpoint of an open-interval cell. */
+  /* SplitMix64's first seed-zero output has the known word e220a8397b1dcdaf. Itauba uses its upper 52 bits at the midpoint of an
+     open-interval cell. */
   double expected = ((double)(UINT64_C (0xe220a8397b1dcdaf) >> 12) + 0.5) * 0x1p-52;
   assert (ita_rng_uniform (&rng) == expected);
   assert (crpx_splitmix_uniform (&shared) == expected);
-  for (size_t i = 0; i < 100; ++i)
-    assert (ita_rng_normal (&rng) == crpx_splitmix_normal (&shared));
+  for (size_t i = 0; i < 100; ++i) assert (ita_rng_normal (&rng) == crpx_splitmix_normal (&shared));
   assert (rng.state == shared);
   assert (isnan (ita_rng_uniform (NULL)));
   return 0;

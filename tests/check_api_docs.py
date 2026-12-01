@@ -51,7 +51,10 @@ def main():
                 param = re.findall(r"\w+", parameter)[-1]
                 if not re.search(r"\b" + param + r"\b", comment):
                     errors.append(f"{path.name}: {name} omits parameter {param}")
-            brief = re.search(r"\\brief ([^\n]+)", comment)[1].strip()
+            # A purpose is a sentence, not a physical line: wrapping at 140
+            # columns must not append parameter contracts to the navigation row.
+            brief = re.search(r"\\brief\s+(.+?\.)(?=\s|\*/)", comment, re.S)[1]
+            brief = re.sub(r"\s+", " ", brief).strip()
             index.append(f"| `{name}` | {brief} |")
             if name in public:
                 errors.append(f"duplicate public declaration: {name}")

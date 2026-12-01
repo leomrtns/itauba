@@ -1,19 +1,17 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file _signal.c
-    \brief CPython wrappers for core storage, smoothing and signal correction.
+   \brief CPython wrappers for core storage, smoothing and signal correction.
 
-    The wrapper owns copied inputs and destroys every C result on failure.
-    Rows are independent signals; a vector becomes a one-row matrix. Physical
-    axes must match the number of columns. Numerical work never calls Python
-    while the GIL is released. Defaults and stopping rules come from the C API. */
+   The wrapper owns copied inputs and destroys every C result on failure. Rows are independent signals; a vector becomes a one-row matrix.
+   Physical axes must match the number of columns. Numerical work never calls Python while the GIL is released. Defaults and stopping rules
+   come from the C API. */
 #include "native.h"
 
 /* Optional coordinates must have exactly one element per signal variable. */
 static int
 signal_axis (PyObject *object, size_t count, itapy_input *axis)
 {
-  if (!itapy_optional_input (object, axis, "axis"))
-    return 0;
+  if (!itapy_optional_input (object, axis, "axis")) return 0;
   if (axis->data && axis->count != count) {
     itapy_input_clear (axis);
     PyErr_SetString (PyExc_ValueError, "axis length must equal the number of columns");
@@ -26,55 +24,35 @@ signal_axis (PyObject *object, size_t count, itapy_input *axis)
 static int
 signal_method (PyObject *object, const char *const *names, size_t count, int *method)
 {
-  if (!object || object == Py_None)
-    return 1;
+  if (!object || object == Py_None) return 1;
   if (PyUnicode_Check (object)) {
     const char *name = PyUnicode_AsUTF8 (object);
-    if (!name)
-      return 0;
-    for (size_t i = 0; i < count; ++i)
-      if (!strcmp (name, names[i])) {
-        *method = (int)i;
-        return 1;
-      }
+    if (!name) return 0;
+    for (size_t i = 0; i < count; ++i) if (!strcmp (name, names[i])) { *method = (int)i; return 1; }
     PyErr_Format (PyExc_ValueError, "unknown method: %s", name);
     return 0;
   }
   long value = PyLong_AsLong (object);
-  if (PyErr_Occurred ())
-    return 0;
-  if (value < 0 || (size_t)value >= count) {
-    PyErr_SetString (PyExc_ValueError, "method code out of range");
-    return 0;
-  }
+  if (PyErr_Occurred ()) return 0;
+  if (value < 0 || (size_t)value >= count) { PyErr_SetString (PyExc_ValueError, "method code out of range"); return 0; }
   *method = (int)value;
   return 1;
 }
 
-/* Select only control keys from a larger signal-options dictionary. A retained
-   snapshot avoids borrowing mutable dictionary items across Python conversions. */
+/* Select only control keys from a larger signal-options dictionary. A retained snapshot avoids borrowing mutable dictionary items across
+   Python conversions. */
 static int
 signal_control (PyObject *options, ita_control *control)
 {
-  if (!options || options == Py_None)
-    return 1;
+  if (!options || options == Py_None) return 1;
   PyObject *nested = PyDict_GetItemString (options, "control");
-  if (nested) {
-    Py_INCREF (nested);
-    int valid = itapy_control (nested, control);
-    Py_DECREF (nested);
-    return valid;
-  }
+  if (nested) { Py_INCREF (nested); int valid = itapy_control (nested, control); Py_DECREF (nested); return valid; }
   PyObject *selected = PyDict_New ();
-  if (!selected)
-    return 0;
+  if (!selected) return 0;
   const char *keys[] = {"max_iter", "abs_tol", "rel_tol"};
   for (size_t i = 0; i < 3; ++i) {
     PyObject *value = PyDict_GetItemString (options, keys[i]);
-    if (value && PyDict_SetItemString (selected, keys[i], value) < 0) {
-      Py_DECREF (selected);
-      return 0;
-    }
+    if (value && PyDict_SetItemString (selected, keys[i], value) < 0) { Py_DECREF (selected); return 0; }
   }
   int valid = itapy_control (selected, control);
   Py_DECREF (selected);
@@ -85,32 +63,23 @@ signal_control (PyObject *options, ita_control *control)
 static PyObject *
 signal_result (PyObject *module, ita_status status, ita_matrix *matrix)
 {
-  if (!itapy_status (module, status, NULL, NULL)) {
-    ita_matrix_free (matrix);
-    return NULL;
-  }
+  if (!itapy_status (module, status, NULL, NULL)) { ita_matrix_free (matrix); return NULL; }
   return itapy_matrix (module, matrix);
 }
 
 /* Per-row iterative calls retain arrays and stopping reports in limit exceptions. */
 static PyObject *
-signal_reported_result (PyObject *module, ita_status status, ita_matrix *matrix,
-                        const ita_report *reports, size_t rows)
+signal_reported_result (PyObject *module, ita_status status, ita_matrix *matrix, const ita_report *reports, size_t rows)
 {
-  if (!matrix) {
-    itapy_status (module, status, NULL, NULL);
-    return NULL;
-  }
+  if (!matrix) { itapy_status (module, status, NULL, NULL); return NULL; }
   PyObject *result = PyDict_New (), *report = itapy_reports (reports, rows);
   if (!result || !report || !itapy_dict_set (result, "values", itapy_matrix (module, matrix))) {
-    if (!result || !report)
-      ita_matrix_free (matrix);
+    if (!result || !report) ita_matrix_free (matrix);
     Py_XDECREF (report);
     Py_XDECREF (result);
     return NULL;
   }
-  if (PyDict_SetItemString (result, "reports", report) < 0 ||
-      !itapy_status (module, status, result, report)) {
+  if (PyDict_SetItemString (result, "reports", report) < 0 || !itapy_status (module, status, result, report)) {
     Py_DECREF (report);
     Py_DECREF (result);
     return NULL;
@@ -125,8 +94,7 @@ py_normalise (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *object, *axis_object = Py_None, *method_object = Py_None;
   static char *keywords[] = {"x", "method", "axis", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OO:normalise", keywords, &object,
-                                    &method_object, &axis_object))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OO:normalise", keywords, &object, &method_object, &axis_object))
     return NULL;
   const char *names[] = {"area", "sum", "mean", "vector", "range", "zero", "zscore"};
   int method = ITA_NORM_VECTOR;
@@ -136,8 +104,7 @@ py_normalise (PyObject *module, PyObject *args, PyObject *kwargs)
     goto fail;
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_normalise (x.data, x.rows, x.cols, (ita_normalisation)method, axis.data, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_normalise (x.data, x.rows, x.cols, (ita_normalisation)method, axis.data, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   return signal_result (module, status, out);
@@ -152,8 +119,7 @@ static PyObject *
 py_difference (PyObject *module, PyObject *object)
 {
   itapy_input x = {0};
-  if (!itapy_input_get (object, &x, "x"))
-    return NULL;
+  if (!itapy_input_get (object, &x, "x")) return NULL;
   ita_matrix *out = NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_difference (x.data, x.rows, x.cols, &out);
@@ -167,8 +133,7 @@ py_resample (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *object, *axis_object, *new_object;
   static char *keywords[] = {"x", "axis", "new_axis", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOO:resample", keywords, &object, &axis_object,
-                                    &new_object))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOO:resample", keywords, &object, &axis_object, &new_object))
     return NULL;
   itapy_input x = {0}, axis = {0}, new_axis = {0};
   if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis) ||
@@ -176,8 +141,7 @@ py_resample (PyObject *module, PyObject *args, PyObject *kwargs)
     goto fail;
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_resample (x.data, x.rows, x.cols, axis.data, new_axis.data, new_axis.count, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_resample (x.data, x.rows, x.cols, axis.data, new_axis.data, new_axis.count, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   itapy_input_clear (&new_axis);
@@ -196,20 +160,19 @@ py_savgol (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object, *axis_object;
   Py_ssize_t window = 5, order = 2, derivative = 0;
   static char *keywords[] = {"x", "axis", "window", "order", "derivative", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|nnn:savgol", keywords, &object, &axis_object,
-                                    &window, &order, &derivative))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|nnn:savgol", keywords, &object, &axis_object, &window, &order,
+                                    &derivative))
     return NULL;
   if (window < 0 || order < 0 || derivative < 0) {
     PyErr_SetString (PyExc_ValueError, "window, order and derivative must be nonnegative");
     return NULL;
   }
   itapy_input x = {0}, axis = {0};
-  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis))
-    goto fail;
+  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis)) goto fail;
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_savgol (x.data, x.rows, x.cols, axis.data, (size_t)window,
-                                              (size_t)order, (size_t)derivative, &out);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_savgol (x.data, x.rows, x.cols, axis.data, (size_t)window, (size_t)order, (size_t)derivative, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   return signal_result (module, status, out);
@@ -225,38 +188,28 @@ baseline_call (PyObject *module, PyObject *args, PyObject *kwargs, int correct)
 {
   PyObject *object, *axis_object = Py_None, *options = Py_None;
   static char *keywords[] = {"x", "axis", "options", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OO:baseline", keywords, &object, &axis_object,
-                                    &options))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OO:baseline", keywords, &object, &axis_object, &options))
     return NULL;
   ita_baseline_options opts = ita_baseline_default ();
-  if (!itapy_check_keys (options,
-                         "method lambda asymmetry order window control max_iter abs_tol rel_tol"))
-    return NULL;
+  if (!itapy_check_keys (options, "method lambda asymmetry order window control max_iter abs_tol rel_tol")) return NULL;
   PyObject *method_object = options != Py_None ? PyDict_GetItemString (options, "method") : NULL;
   const char *names[] = {"asls", "polynomial", "rubberband", "opening"};
   int method = opts.method;
-  if (!signal_method (method_object, names, 4, &method) ||
-      !itapy_double (options, "lambda", &opts.lambda) ||
-      !itapy_double (options, "asymmetry", &opts.asymmetry) ||
-      !itapy_size (options, "order", &opts.order) ||
+  if (!signal_method (method_object, names, 4, &method) || !itapy_double (options, "lambda", &opts.lambda) ||
+      !itapy_double (options, "asymmetry", &opts.asymmetry) || !itapy_size (options, "order", &opts.order) ||
       !itapy_size (options, "window", &opts.window) || !signal_control (options, &opts.control))
     return NULL;
   opts.method = (ita_baseline_method)method;
   itapy_input x = {0}, axis = {0};
-  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis))
-    goto fail;
+  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis)) goto fail;
   ita_report *reports = calloc (x.rows, sizeof *reports);
-  if (!reports) {
-    PyErr_NoMemory ();
-    goto fail;
-  }
+  if (!reports) { PyErr_NoMemory (); goto fail; }
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      correct ? ita_baseline_correct (x.data, x.rows, x.cols, axis.data, &opts, &out, reports)
-              : ita_baseline (x.data, x.rows, x.cols, axis.data, &opts, &out, reports);
-  Py_END_ALLOW_THREADS PyObject *result =
-      signal_reported_result (module, status, out, reports, x.rows);
+  Py_BEGIN_ALLOW_THREADS status = correct
+                                      ? ita_baseline_correct (x.data, x.rows, x.cols, axis.data, &opts, &out, reports)
+                                      : ita_baseline (x.data, x.rows, x.cols, axis.data, &opts, &out, reports);
+  Py_END_ALLOW_THREADS PyObject *result = signal_reported_result (module, status, out, reports, x.rows);
   free (reports);
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -289,21 +242,20 @@ py_despike (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_ssize_t window = 5, max_width = 1;
   double threshold = 6;
   static char *keywords[] = {"x", "axis", "window", "max_width", "threshold", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|Onnd:despike", keywords, &object, &axis_object,
-                                    &window, &max_width, &threshold))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|Onnd:despike", keywords, &object, &axis_object, &window,
+                                    &max_width, &threshold))
     return NULL;
   if (window < 0 || max_width < 0) {
     PyErr_SetString (PyExc_ValueError, "window and max_width must be nonnegative");
     return NULL;
   }
   itapy_input x = {0}, axis = {0};
-  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis))
-    goto fail;
+  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis)) goto fail;
   ita_matrix *out = NULL;
   unsigned char *mask = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_despike (x.data, x.rows, x.cols, axis.data, (size_t)window,
-                                               (size_t)max_width, threshold, &out, &mask);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_despike (x.data, x.rows, x.cols, axis.data, (size_t)window, (size_t)max_width, threshold, &out, &mask);
   Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL))
   {
     ita_matrix_free (out);
@@ -311,14 +263,8 @@ py_despike (PyObject *module, PyObject *args, PyObject *kwargs)
     goto fail;
   }
   double *values = malloc (x.count * sizeof *values);
-  if (!values) {
-    ita_matrix_free (out);
-    ita_free (mask);
-    PyErr_NoMemory ();
-    goto fail;
-  }
-  for (size_t i = 0; i < x.count; ++i)
-    values[i] = mask[i];
+  if (!values) { ita_matrix_free (out); ita_free (mask); PyErr_NoMemory (); goto fail; }
+  for (size_t i = 0; i < x.count; ++i) values[i] = mask[i];
   PyObject *result = PyDict_New ();
   if (!result) {
     ita_matrix_free (out);
@@ -344,11 +290,9 @@ py_subtract_percentile (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object;
   double q = 0;
   static char *keywords[] = {"x", "q", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|d:subtract_percentile", keywords, &object, &q))
-    return NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|d:subtract_percentile", keywords, &object, &q)) return NULL;
   itapy_input x = {0};
-  if (!itapy_input_get (object, &x, "x"))
-    return NULL;
+  if (!itapy_input_get (object, &x, "x")) return NULL;
   ita_matrix *out = NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_subtract_percentile (x.data, x.rows, x.cols, q, &out);
@@ -363,21 +307,17 @@ py_emsc (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object, *axis_object = Py_None, *reference_object = Py_None;
   Py_ssize_t order = 2;
   static char *keywords[] = {"x", "axis", "reference", "order", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OOn:emsc", keywords, &object, &axis_object,
-                                    &reference_object, &order))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OOn:emsc", keywords, &object, &axis_object, &reference_object,
+                                    &order))
     return NULL;
-  if (order < 0) {
-    PyErr_SetString (PyExc_ValueError, "order must be nonnegative");
-    return NULL;
-  }
+  if (order < 0) { PyErr_SetString (PyExc_ValueError, "order must be nonnegative"); return NULL; }
   itapy_input x = {0}, axis = {0}, reference = {0};
   if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis) ||
       !signal_axis (reference_object, x.cols, &reference))
     goto fail;
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_emsc (x.data, x.rows, x.cols, axis.data, reference.data, (size_t)order, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_emsc (x.data, x.rows, x.cols, axis.data, reference.data, (size_t)order, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   itapy_input_clear (&reference);
@@ -395,33 +335,24 @@ py_median_polish (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *object, *options = Py_None;
   static char *keywords[] = {"x", "options", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|O:median_polish", keywords, &object, &options))
-    return NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|O:median_polish", keywords, &object, &options)) return NULL;
   ita_control control = ita_control_default ();
-  if (!itapy_check_keys (options, "control max_iter abs_tol rel_tol") ||
-      !signal_control (options, &control))
+  if (!itapy_check_keys (options, "control max_iter abs_tol rel_tol") || !signal_control (options, &control))
     return NULL;
   itapy_input x = {0};
-  if (!itapy_input_get (object, &x, "x"))
-    return NULL;
+  if (!itapy_input_get (object, &x, "x")) return NULL;
   ita_polish *out = NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_median_polish (x.data, x.rows, x.cols, &control, &out);
   Py_END_ALLOW_THREADS PyObject *result = NULL, *report = NULL;
-  if (!out) {
-    itapy_status (module, status, NULL, NULL);
-    goto done;
-  }
+  if (!out) { itapy_status (module, status, NULL, NULL); goto done; }
   result = PyDict_New ();
   report = itapy_report (&out->report);
   if (!result || !report ||
-      !itapy_dict_set (result, "residual",
-                       itapy_array (module, out->residual->data, x.rows, x.cols)) ||
+      !itapy_dict_set (result, "residual", itapy_array (module, out->residual->data, x.rows, x.cols)) ||
       !itapy_dict_set (result, "row_effects", itapy_array (module, out->row_effects, x.rows, 1)) ||
-      !itapy_dict_set (result, "column_effects",
-                       itapy_array (module, out->column_effects, 1, x.cols)) ||
-      PyDict_SetItemString (result, "report", report) < 0 ||
-      !itapy_status (module, status, result, report))
+      !itapy_dict_set (result, "column_effects", itapy_array (module, out->column_effects, 1, x.cols)) ||
+      PyDict_SetItemString (result, "report", report) < 0 || !itapy_status (module, status, result, report))
     Py_CLEAR (result);
 done:
   Py_XDECREF (report);
@@ -439,10 +370,7 @@ signal_indices (const itapy_input *input, size_t rows, size_t bound, size_t **in
     return 0;
   }
   *indices = malloc (input->count * sizeof **indices);
-  if (!*indices) {
-    PyErr_NoMemory ();
-    return 0;
-  }
+  if (!*indices) { PyErr_NoMemory (); return 0; }
   for (size_t i = 0; i < input->count; ++i) {
     double value = input->data[i];
     if (!isfinite (value) || value < 0 || value >= (double)bound || floor (value) != value) {
@@ -463,13 +391,12 @@ py_local_background (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object, *neighbour_object, *weight_object = Py_None;
   double strength = 1;
   static char *keywords[] = {"x", "neighbours", "weights", "strength", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|Od:local_background", keywords, &object,
-                                    &neighbour_object, &weight_object, &strength))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|Od:local_background", keywords, &object, &neighbour_object,
+                                    &weight_object, &strength))
     return NULL;
   itapy_input x = {0}, neighbours = {0}, weights = {0};
   size_t *indices = NULL;
-  if (!itapy_input_get (object, &x, "x") ||
-      !itapy_input_get (neighbour_object, &neighbours, "neighbours") ||
+  if (!itapy_input_get (object, &x, "x") || !itapy_input_get (neighbour_object, &neighbours, "neighbours") ||
       !itapy_optional_input (weight_object, &weights, "weights") ||
       !signal_indices (&neighbours, x.rows, x.rows, &indices))
     goto fail;
@@ -479,8 +406,8 @@ py_local_background (PyObject *module, PyObject *args, PyObject *kwargs)
   }
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_local_background (
-      x.data, x.rows, x.cols, indices, weights.data, neighbours.cols, strength, &out);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_local_background (x.data, x.rows, x.cols, indices, weights.data, neighbours.cols, strength, &out);
   Py_END_ALLOW_THREADS free (indices);
   itapy_input_clear (&x);
   itapy_input_clear (&neighbours);
@@ -503,33 +430,22 @@ py_local_background_coords (PyObject *module, PyObject *args, PyObject *kwargs)
   int weighted = 1;
   double strength = 1;
   static char *keywords[] = {"x", "coordinates", "background", "k", "weighted", "strength", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOO|npd:local_background_coords", keywords,
-                                    &object, &coordinate_object, &background_object, &k, &weighted,
-                                    &strength))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOO|npd:local_background_coords", keywords, &object,
+                                    &coordinate_object, &background_object, &k, &weighted, &strength))
     return NULL;
-  if (k < 1) {
-    PyErr_SetString (PyExc_ValueError, "k must be positive");
-    return NULL;
-  }
+  if (k < 1) { PyErr_SetString (PyExc_ValueError, "k must be positive"); return NULL; }
   itapy_input x = {0}, coordinates = {0}, background = {0};
   unsigned char *mask = NULL;
-  if (!itapy_input_get (object, &x, "x") ||
-      !itapy_input_get (coordinate_object, &coordinates, "coordinates") ||
+  if (!itapy_input_get (object, &x, "x") || !itapy_input_get (coordinate_object, &coordinates, "coordinates") ||
       !itapy_input_get (background_object, &background, "background"))
     goto fail;
-  if (coordinates.rows == 1 && coordinates.count == x.rows) {
-    coordinates.rows = x.rows;
-    coordinates.cols = 1;
-  }
+  if (coordinates.rows == 1 && coordinates.count == x.rows) { coordinates.rows = x.rows; coordinates.cols = 1; }
   if (coordinates.rows != x.rows || background.count != x.rows) {
     PyErr_SetString (PyExc_ValueError, "coordinates and background must match observation rows");
     goto fail;
   }
   mask = malloc (x.rows);
-  if (!mask) {
-    PyErr_NoMemory ();
-    goto fail;
-  }
+  if (!mask) { PyErr_NoMemory (); goto fail; }
   for (size_t i = 0; i < x.rows; ++i) {
     if (!isfinite (background.data[i])) {
       PyErr_SetString (PyExc_ValueError, "background mask must be finite");
@@ -539,9 +455,8 @@ py_local_background_coords (PyObject *module, PyObject *args, PyObject *kwargs)
   }
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_local_background_coords (x.data, x.rows, x.cols, coordinates.data, coordinates.cols, mask,
-                                   (size_t)k, weighted, strength, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_local_background_coords (
+      x.data, x.rows, x.cols, coordinates.data, coordinates.cols, mask, (size_t)k, weighted, strength, &out);
   Py_END_ALLOW_THREADS free (mask);
   itapy_input_clear (&x);
   itapy_input_clear (&coordinates);
@@ -561,28 +476,21 @@ py_lowess (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *object, *axis_object, *options = Py_None;
   static char *keywords[] = {"x", "axis", "options", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|O:lowess", keywords, &object, &axis_object,
-                                    &options))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|O:lowess", keywords, &object, &axis_object, &options))
     return NULL;
   ita_lowess_options opts = ita_lowess_default ();
   if (!itapy_check_keys (options, "neighbours robust control max_iter abs_tol rel_tol") ||
-      !itapy_size (options, "neighbours", &opts.neighbours) ||
-      !itapy_bool (options, "robust", &opts.robust) || !signal_control (options, &opts.control))
+      !itapy_size (options, "neighbours", &opts.neighbours) || !itapy_bool (options, "robust", &opts.robust) ||
+      !signal_control (options, &opts.control))
     return NULL;
   itapy_input x = {0}, axis = {0};
-  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis))
-    goto fail;
+  if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis)) goto fail;
   ita_report *reports = calloc (x.rows, sizeof *reports);
-  if (!reports) {
-    PyErr_NoMemory ();
-    goto fail;
-  }
+  if (!reports) { PyErr_NoMemory (); goto fail; }
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_lowess (x.data, x.rows, x.cols, axis.data, &opts, &out, reports);
-  Py_END_ALLOW_THREADS PyObject *result =
-      signal_reported_result (module, status, out, reports, x.rows);
+  Py_BEGIN_ALLOW_THREADS status = ita_lowess (x.data, x.rows, x.cols, axis.data, &opts, &out, reports);
+  Py_END_ALLOW_THREADS PyObject *result = signal_reported_result (module, status, out, reports, x.rows);
   free (reports);
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -598,10 +506,8 @@ static void
 spline_destroy (PyObject *capsule)
 {
   ita_spline *spline = PyCapsule_GetPointer (capsule, "itauba.spline");
-  if (spline)
-    ita_spline_free (spline);
-  else
-    PyErr_Clear ();
+  if (spline) ita_spline_free (spline);
+  else PyErr_Clear ();
 }
 
 /* Fit a reusable model and return its owned capsule plus inspectable copied arrays. */
@@ -611,8 +517,8 @@ py_spline_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object, *axis_object, *weight_object = Py_None;
   double lambda = 1;
   static char *keywords[] = {"x", "axis", "weights", "lambda_", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|Od:spline_fit", keywords, &object,
-                                    &axis_object, &weight_object, &lambda))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|Od:spline_fit", keywords, &object, &axis_object, &weight_object,
+                                    &lambda))
     return NULL;
   itapy_input x = {0}, axis = {0}, weights = {0};
   if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis) ||
@@ -620,8 +526,7 @@ py_spline_fit (PyObject *module, PyObject *args, PyObject *kwargs)
     goto fail;
   ita_spline *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_spline_fit (x.data, x.rows, x.cols, axis.data, weights.data, lambda, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_spline_fit (x.data, x.rows, x.cols, axis.data, weights.data, lambda, &out);
   Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL))
   {
     ita_spline_free (out);
@@ -629,17 +534,11 @@ py_spline_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   }
   PyObject *result = PyDict_New ();
   PyObject *capsule = PyCapsule_New (out, "itauba.spline", spline_destroy);
-  if (!capsule)
-    ita_spline_free (out);
-  if (!result || !capsule) {
-    Py_XDECREF (result);
-    Py_XDECREF (capsule);
-    goto fail;
-  }
+  if (!capsule) ita_spline_free (out);
+  if (!result || !capsule) { Py_XDECREF (result); Py_XDECREF (capsule); goto fail; }
   if (!itapy_dict_set (result, "fitted", itapy_array (module, out->fitted, x.rows, x.cols)) ||
       !itapy_dict_set (result, "axis", itapy_array (module, out->axis, 1, x.cols)) ||
-      !itapy_dict_set (result, "second_derivatives",
-                       itapy_array (module, out->second_derivatives, x.rows, x.cols)) ||
+      !itapy_dict_set (result, "second_derivatives", itapy_array (module, out->second_derivatives, x.rows, x.cols)) ||
       !itapy_dict_set (result, "objective", itapy_array (module, out->objective, x.rows, 1)) ||
       PyDict_SetItemString (result, "model", capsule) < 0)
     Py_CLEAR (result);
@@ -662,31 +561,19 @@ py_spline_evaluate (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *model, *new_object;
   Py_ssize_t derivative = 0;
   static char *keywords[] = {"spline", "new_axis", "derivative", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|n:spline_evaluate", keywords, &model,
-                                    &new_object, &derivative))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|n:spline_evaluate", keywords, &model, &new_object, &derivative))
     return NULL;
-  if (derivative < 0) {
-    PyErr_SetString (PyExc_ValueError, "derivative must be nonnegative");
-    return NULL;
-  }
+  if (derivative < 0) { PyErr_SetString (PyExc_ValueError, "derivative must be nonnegative"); return NULL; }
   PyObject *capsule = PyDict_Check (model) ? PyDict_GetItemString (model, "model") : model;
-  if (!capsule) {
-    PyErr_SetString (PyExc_ValueError, "spline dictionary has no model");
-    return NULL;
-  }
+  if (!capsule) { PyErr_SetString (PyExc_ValueError, "spline dictionary has no model"); return NULL; }
   ita_spline *spline = PyCapsule_GetPointer (capsule, "itauba.spline");
-  if (!spline)
-    return NULL;
+  if (!spline) return NULL;
   Py_INCREF (capsule); /* A concurrently edited dict must not destroy the model. */
   itapy_input axis = {0};
-  if (!itapy_input_get (new_object, &axis, "new_axis")) {
-    Py_DECREF (capsule);
-    return NULL;
-  }
+  if (!itapy_input_get (new_object, &axis, "new_axis")) { Py_DECREF (capsule); return NULL; }
   ita_matrix *out = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_spline_evaluate (spline, axis.data, axis.count, (size_t)derivative, &out);
+  Py_BEGIN_ALLOW_THREADS status = ita_spline_evaluate (spline, axis.data, axis.count, (size_t)derivative, &out);
   Py_END_ALLOW_THREADS Py_DECREF (capsule);
   itapy_input_clear (&axis);
   return signal_result (module, status, out);
@@ -697,8 +584,7 @@ static PyObject *
 py_spline_smooth (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *result = py_spline_fit (module, args, kwargs);
-  if (!result)
-    return NULL;
+  if (!result) return NULL;
   PyObject *fitted = PyDict_GetItemString (result, "fitted");
   Py_XINCREF (fitted);
   Py_DECREF (result);
@@ -710,8 +596,7 @@ static PyObject *
 py_spline_penalty (PyObject *module, PyObject *object)
 {
   itapy_input axis = {0};
-  if (!itapy_input_get (object, &axis, "axis"))
-    return NULL;
+  if (!itapy_input_get (object, &axis, "axis")) return NULL;
   ita_matrix *out = NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_spline_penalty (axis.data, axis.count, &out);
@@ -725,26 +610,16 @@ py_lstsq (PyObject *module, PyObject *args, PyObject *kwargs)
 {
   PyObject *design_object, *response_object;
   static char *keywords[] = {"a", "y", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO:lstsq", keywords, &design_object,
-                                    &response_object))
-    return NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO:lstsq", keywords, &design_object, &response_object)) return NULL;
   itapy_input a = {0}, y = {0};
-  if (!itapy_input_get (design_object, &a, "a") || !itapy_input_get (response_object, &y, "y"))
-    goto fail;
-  if (y.count != a.rows) {
-    PyErr_SetString (PyExc_ValueError, "response length must equal design rows");
-    goto fail;
-  }
+  if (!itapy_input_get (design_object, &a, "a") || !itapy_input_get (response_object, &y, "y")) goto fail;
+  if (y.count != a.rows) { PyErr_SetString (PyExc_ValueError, "response length must equal design rows"); goto fail; }
   double *coefficients = calloc (a.cols, sizeof *coefficients);
-  if (!coefficients) {
-    PyErr_NoMemory ();
-    goto fail;
-  }
+  if (!coefficients) { PyErr_NoMemory (); goto fail; }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_lstsq (a.data, a.rows, a.cols, y.data, coefficients);
-  Py_END_ALLOW_THREADS PyObject *result = itapy_status (module, status, NULL, NULL)
-                                              ? itapy_array (module, coefficients, 1, a.cols)
-                                              : NULL;
+  Py_END_ALLOW_THREADS PyObject *result =
+      itapy_status (module, status, NULL, NULL) ? itapy_array (module, coefficients, 1, a.cols) : NULL;
   free (coefficients);
   itapy_input_clear (&a);
   itapy_input_clear (&y);
@@ -764,13 +639,11 @@ py_random (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_ssize_t count = 1;
   const char *distribution = "uniform";
   static char *keywords[] = {"seed", "count", "distribution", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "|Ons:random", keywords, &seed_object, &count,
-                                    &distribution))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "|Ons:random", keywords, &seed_object, &count, &distribution))
     return NULL;
   if (seed_object) {
     seed = PyLong_AsUnsignedLongLong (seed_object);
-    if (PyErr_Occurred ())
-      return NULL;
+    if (PyErr_Occurred ()) return NULL;
   }
   if (count <= 0 || count > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof (double)) {
     PyErr_SetString (PyExc_ValueError, "count must be positive and fit memory");
@@ -782,12 +655,10 @@ py_random (PyObject *module, PyObject *args, PyObject *kwargs)
     return NULL;
   }
   double *data = malloc ((size_t)count * sizeof *data);
-  if (!data)
-    return PyErr_NoMemory ();
+  if (!data) return PyErr_NoMemory ();
   ita_rng state;
   Py_BEGIN_ALLOW_THREADS ita_rng_seed (&state, (uint64_t)seed);
-  for (Py_ssize_t i = 0; i < count; ++i)
-    data[i] = normal ? ita_rng_normal (&state) : ita_rng_uniform (&state);
+  for (Py_ssize_t i = 0; i < count; ++i) data[i] = normal ? ita_rng_normal (&state) : ita_rng_uniform (&state);
   Py_END_ALLOW_THREADS size_t shape[] = {(size_t)count};
   PyObject *result = itapy_tensor (module, data, 1, shape);
   free (data);
@@ -814,16 +685,14 @@ PyMethodDef itapy_signal_methods[] = {
      "baseline(x, axis=None, options=None) -> dict\n\nReturn values and per-row reports. Options: "
      "method (asls/polynomial/rubberband/opening), lambda, asymmetry, order, window, control. AsLS "
      "uses index curvature. Limits raise ConvergenceError retaining result."},
-    {"baseline_correct", (PyCFunction)(void (*) (void))py_baseline_correct,
-     METH_VARARGS | METH_KEYWORDS,
+    {"baseline_correct", (PyCFunction)(void (*) (void))py_baseline_correct, METH_VARARGS | METH_KEYWORDS,
      "baseline_correct(x, axis=None, options=None) -> dict\n\nSubtract baseline, preserving signed "
      "residuals. See baseline for options, values and per-row stopping reports."},
     {"despike", (PyCFunction)(void (*) (void))py_despike, METH_VARARGS | METH_KEYWORDS,
      "despike(x, axis=None, window=5, max_width=1, threshold=6) -> dict\n\nReturn repaired values "
      "and a same-shape 0/1 mask. Detect narrow positive interior spikes; coordinates are indices "
      "when omitted."},
-    {"subtract_percentile", (PyCFunction)(void (*) (void))py_subtract_percentile,
-     METH_VARARGS | METH_KEYWORDS,
+    {"subtract_percentile", (PyCFunction)(void (*) (void))py_subtract_percentile, METH_VARARGS | METH_KEYWORDS,
      "subtract_percentile(x, q=0) -> Array\n\nSubtract each column's across-observation quantile q "
      "in [0,1]. q=0 subtracts minima. Residuals remain signed."},
     {"emsc", (PyCFunction)(void (*) (void))py_emsc, METH_VARARGS | METH_KEYWORDS,
@@ -834,13 +703,11 @@ PyMethodDef itapy_signal_methods[] = {
      "median_polish(x, options=None) -> dict\n\nReturn residual, row_effects, column_effects and "
      "report. They reconstruct x by addition. Options: max_iter, abs_tol, rel_tol (or nested "
      "control)."},
-    {"local_background", (PyCFunction)(void (*) (void))py_local_background,
-     METH_VARARGS | METH_KEYWORDS,
+    {"local_background", (PyCFunction)(void (*) (void))py_local_background, METH_VARARGS | METH_KEYWORDS,
      "local_background(x, neighbours, weights=None, strength=1) -> Array\n\nSubtract weighted "
      "neighbouring rows. neighbours is observations by k integer indices; weights has the same "
      "shape or defaults to equal."},
-    {"local_background_coords", (PyCFunction)(void (*) (void))py_local_background_coords,
-     METH_VARARGS | METH_KEYWORDS,
+    {"local_background_coords", (PyCFunction)(void (*) (void))py_local_background_coords, METH_VARARGS | METH_KEYWORDS,
      "local_background_coords(x, coordinates, background, k=1, weighted=True, strength=1) -> "
      "Array\n\nFind neighbours among rows marked by background. Coordinates are observations by "
      "dimensions; a vector represents one coordinate. No image assumptions."},
@@ -853,8 +720,7 @@ PyMethodDef itapy_signal_methods[] = {
      "Return reusable model plus fitted, axis, second_derivatives, objective arrays. lambda_ "
      "multiplies integrated squared physical curvature; weights are per-column positive "
      "precisions."},
-    {"spline_evaluate", (PyCFunction)(void (*) (void))py_spline_evaluate,
-     METH_VARARGS | METH_KEYWORDS,
+    {"spline_evaluate", (PyCFunction)(void (*) (void))py_spline_evaluate, METH_VARARGS | METH_KEYWORDS,
      "spline_evaluate(spline, new_axis, derivative=0) -> Array\n\nEvaluate spline_fit dictionary "
      "or its model capsule inside the fitted domain; derivative is 0..3 in physical coordinate "
      "units."},

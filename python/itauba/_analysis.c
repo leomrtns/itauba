@@ -1,11 +1,10 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file _analysis.c
-    \brief Native CPython adapters for decomposition, fitting and uncertainty.
+   \brief Native CPython adapters for decomposition, fitting and uncertainty.
 
-    All input arrays become private copies before releasing the GIL. Compound
-    results are dictionaries of independently owned arrays and reports. Numerical
-    iteration limits raise an exception carrying the retained result; callbacks
-    execute with the GIL and preserve the original Python exception. */
+   All input arrays become private copies before releasing the GIL. Compound results are dictionaries of independently owned arrays and
+   reports. Numerical iteration limits raise an exception carrying the retained result; callbacks execute with the GIL and preserve the
+   original Python exception. */
 #include "native.h"
 #include <float.h>
 
@@ -15,23 +14,15 @@ options_keys (PyObject *options, const char *const *keys)
 {
   PyObject *key, *value;
   Py_ssize_t position = 0;
-  if (!itapy_options (options))
-    return 0;
-  if (!options || options == Py_None)
-    return 1;
+  if (!itapy_options (options)) return 0;
+  if (!options || options == Py_None) return 1;
   while (PyDict_Next (options, &position, &key, &value)) {
     int found = 0;
     for (size_t i = 0; keys[i]; ++i) {
       int equal = PyUnicode_Check (key) && PyUnicode_CompareWithASCIIString (key, keys[i]) == 0;
-      if (equal) {
-        found = 1;
-        break;
-      }
+      if (equal) { found = 1; break; }
     }
-    if (!found) {
-      PyErr_Format (PyExc_ValueError, "unknown option %R", key);
-      return 0;
-    }
+    if (!found) { PyErr_Format (PyExc_ValueError, "unknown option %R", key); return 0; }
   }
   return 1;
 }
@@ -49,11 +40,9 @@ static int
 seed_option (PyObject *options, uint64_t *seed)
 {
   PyObject *object = option_value (options, "seed");
-  if (object == Py_None)
-    return 1;
+  if (object == Py_None) return 1;
   unsigned long long value = PyLong_AsUnsignedLongLong (object);
-  if (PyErr_Occurred ())
-    return 0;
+  if (PyErr_Occurred ()) return 0;
   *seed = (uint64_t)value;
   return 1;
 }
@@ -63,14 +52,10 @@ static PyObject *
 indices_list (const size_t *indices, size_t count)
 {
   PyObject *out = PyList_New ((Py_ssize_t)count);
-  if (!out)
-    return NULL;
+  if (!out) return NULL;
   for (size_t i = 0; i < count; ++i) {
     PyObject *value = PyLong_FromSize_t (indices[i]);
-    if (!value) {
-      Py_DECREF (out);
-      return NULL;
-    }
+    if (!value) { Py_DECREF (out); return NULL; }
     PyList_SET_ITEM (out, (Py_ssize_t)i, value);
   }
   return out;
@@ -80,10 +65,7 @@ indices_list (const size_t *indices, size_t count)
 static PyObject *
 matrix_status (PyObject *module, ita_status status, ita_matrix *matrix)
 {
-  if (!itapy_status (module, status, NULL, NULL)) {
-    ita_matrix_free (matrix);
-    return NULL;
-  }
+  if (!itapy_status (module, status, NULL, NULL)) { ita_matrix_free (matrix); return NULL; }
   return itapy_matrix (module, matrix);
 }
 
@@ -92,17 +74,12 @@ static PyObject *
 pca_dict (PyObject *module, const ita_pca_result *fit, const ita_report *report)
 {
   PyObject *out = PyDict_New ();
-  if (!out)
-    return NULL;
+  if (!out) return NULL;
   if (!itapy_dict_set (out, "mean", itapy_array (module, fit->mean, 1, fit->variables)) ||
-      !itapy_dict_set (out, "singular_values",
-                       itapy_array (module, fit->singular_values, 1, fit->components)) ||
-      !itapy_dict_set (out, "scores",
-                       itapy_array (module, fit->scores, fit->observations, fit->components)) ||
-      !itapy_dict_set (out, "loadings",
-                       itapy_array (module, fit->loadings, fit->components, fit->variables)) ||
-      !itapy_dict_set (out, "variance_ratio",
-                       itapy_array (module, fit->variance_ratio, 1, fit->components)) ||
+      !itapy_dict_set (out, "singular_values", itapy_array (module, fit->singular_values, 1, fit->components)) ||
+      !itapy_dict_set (out, "scores", itapy_array (module, fit->scores, fit->observations, fit->components)) ||
+      !itapy_dict_set (out, "loadings", itapy_array (module, fit->loadings, fit->components, fit->variables)) ||
+      !itapy_dict_set (out, "variance_ratio", itapy_array (module, fit->variance_ratio, 1, fit->components)) ||
       !itapy_dict_set (out, "report", itapy_report (report))) {
     Py_DECREF (out);
     return NULL;
@@ -112,14 +89,11 @@ pca_dict (PyObject *module, const ita_pca_result *fit, const ita_report *report)
 
 /* Read only the arrays needed by projection/reconstruction; validate cross-shapes. */
 static int
-pca_inputs (PyObject *object, ita_pca_result *fit, itapy_input *mean, itapy_input *loadings,
-            itapy_input *scores, int with_scores)
+pca_inputs (PyObject *object, ita_pca_result *fit, itapy_input *mean, itapy_input *loadings, itapy_input *scores,
+            int with_scores)
 {
   memset (fit, 0, sizeof (*fit));
-  if (!PyDict_Check (object)) {
-    PyErr_SetString (PyExc_TypeError, "fit must be a PCA result dictionary");
-    return 0;
-  }
+  if (!PyDict_Check (object)) { PyErr_SetString (PyExc_TypeError, "fit must be a PCA result dictionary"); return 0; }
   PyObject *m = PyDict_GetItemString (object, "mean");
   PyObject *l = PyDict_GetItemString (object, "loadings");
   PyObject *s = PyDict_GetItemString (object, "scores");
@@ -157,21 +131,13 @@ py_pca (PyObject *module, PyObject *args, PyObject *kwargs)
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|O:pca", keys, &x, &components, &control) ||
       !itapy_input_get (x, &input, "x") || !itapy_control (control, &c))
     goto done;
-  if (components <= 0) {
-    PyErr_SetString (PyExc_ValueError, "components must be positive");
-    goto done;
-  }
+  if (components <= 0) { PyErr_SetString (PyExc_ValueError, "components must be positive"); goto done; }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_pca (input.data, input.rows, input.cols, (size_t)components, &c, &fit, &report);
+  Py_BEGIN_ALLOW_THREADS status = ita_pca (input.data, input.rows, input.cols, (size_t)components, &c, &fit, &report);
   Py_END_ALLOW_THREADS if (fit) out = pca_dict (module, fit, &report);
-  if (PyErr_Occurred ())
-    goto done;
+  if (PyErr_Occurred ()) goto done;
   r = itapy_report (&report);
-  if (!r || !itapy_status (module, status, out, r)) {
-    Py_CLEAR (out);
-    goto done;
-  }
+  if (!r || !itapy_status (module, status, out, r)) { Py_CLEAR (out); goto done; }
 done:
   Py_XDECREF (r);
   ita_pca_free (fit);
@@ -241,16 +207,12 @@ method_index (PyObject *object, const char *const *names, size_t count, int *met
 {
   if (PyUnicode_Check (object)) {
     for (size_t i = 0; i < count; ++i)
-      if (PyUnicode_CompareWithASCIIString (object, names[i]) == 0) {
-        *method = (int)i;
-        return 1;
-      }
+      if (PyUnicode_CompareWithASCIIString (object, names[i]) == 0) { *method = (int)i; return 1; }
     PyErr_Format (PyExc_ValueError, "unknown method %R", object);
     return 0;
   }
   long value = PyLong_AsLong (object);
-  if (PyErr_Occurred ())
-    return 0;
+  if (PyErr_Occurred ()) return 0;
   if (value < 0 || (unsigned long)value >= count) {
     PyErr_SetString (PyExc_ValueError, "method index is out of range");
     return 0;
@@ -264,15 +226,12 @@ static PyObject *
 extraction_dict (PyObject *module, const ita_extract_result *result, size_t observations)
 {
   PyObject *out = PyDict_New ();
-  if (!out)
-    return NULL;
+  if (!out) return NULL;
   if (!itapy_dict_set (out, "signals",
-                       itapy_array (module, result->signals->data, result->signals->rows,
-                                    result->signals->cols)) ||
+                       itapy_array (module, result->signals->data, result->signals->rows, result->signals->cols)) ||
       !itapy_dict_set (out, "indices", indices_list (result->indices, result->signals->rows)) ||
       !itapy_dict_set (out, "counts",
-                       result->counts ? indices_list (result->counts, observations)
-                                      : Py_NewRef (Py_None)) ||
+                       result->counts ? indices_list (result->counts, observations) : Py_NewRef (Py_None)) ||
       !itapy_dict_set (out, "report", itapy_report (&result->report))) {
     Py_DECREF (out);
     return NULL;
@@ -284,12 +243,10 @@ extraction_dict (PyObject *module, const ita_extract_result *result, size_t obse
 static int
 extract_options (PyObject *object, ita_extract_options *options)
 {
-  static const char *const keys[] = {"starts",  "projections", "seed",
-                                     "control", "svd_control", NULL};
+  static const char *const keys[] = {"starts", "projections", "seed", "control", "svd_control", NULL};
   *options = ita_extract_options_default ();
   return options_keys (object, keys) && itapy_size (object, "starts", &options->starts) &&
-         itapy_size (object, "projections", &options->projections) &&
-         seed_option (object, &options->seed) &&
+         itapy_size (object, "projections", &options->projections) && seed_option (object, &options->seed) &&
          itapy_control (option_value (object, "control"), &options->control) &&
          itapy_control (option_value (object, "svd_control"), &options->svd_control);
 }
@@ -306,25 +263,18 @@ py_extract (PyObject *module, PyObject *args, PyObject *kwargs)
   itapy_input input = {0};
   ita_extract_options config;
   ita_extract_result *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|OO:extract", keys, &x, &components, &method,
-                                    &options) ||
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|OO:extract", keys, &x, &components, &method, &options) ||
       !itapy_input_get (x, &input, "x") || !extract_options (options, &config) ||
       (method && !method_index (method, names, 3, &selection)))
     goto done;
-  if (components <= 0) {
-    PyErr_SetString (PyExc_ValueError, "components must be positive");
-    goto done;
-  }
+  if (components <= 0) { PyErr_SetString (PyExc_ValueError, "components must be positive"); goto done; }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_extract (input.data, input.rows, input.cols, (size_t)components,
-                   (ita_extract_method)selection, &config, &result);
+  Py_BEGIN_ALLOW_THREADS status = ita_extract (input.data, input.rows, input.cols, (size_t)components,
+                                               (ita_extract_method)selection, &config, &result);
   Py_END_ALLOW_THREADS if (result) out = extraction_dict (module, result, input.rows);
-  if (PyErr_Occurred ())
-    goto done;
+  if (PyErr_Occurred ()) goto done;
   PyObject *report = result ? itapy_report (&result->report) : NULL;
-  if (!itapy_status (module, status, out, report))
-    Py_CLEAR (out);
+  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
   Py_XDECREF (report);
 done:
   ita_extract_free (result);
@@ -355,36 +305,26 @@ py_vca (PyObject *module, PyObject *args, PyObject *kwargs)
       !method_index (option_value (options, "branch"), branches, 3, &branch))
     goto done;
   config.branch = (ita_vca_branch)branch;
-  if (components <= 0) {
-    PyErr_SetString (PyExc_ValueError, "components must be positive");
-    goto done;
-  }
+  if (components <= 0) { PyErr_SetString (PyExc_ValueError, "components must be positive"); goto done; }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status =
       ita_vca (input.data, input.rows, input.cols, (size_t)components, &config, &result, &info);
   Py_END_ALLOW_THREADS report = itapy_report (&info.svd_report);
-  if (!report)
-    goto done;
+  if (!report) goto done;
   if (result) {
     out = extraction_dict (module, result, input.rows);
     diagnostic = PyDict_New ();
-    if (!out || !diagnostic ||
-        !itapy_dict_set (diagnostic, "snr_db", PyFloat_FromDouble (info.snr_db)) ||
+    if (!out || !diagnostic || !itapy_dict_set (diagnostic, "snr_db", PyFloat_FromDouble (info.snr_db)) ||
         !itapy_dict_set (diagnostic, "threshold_db", PyFloat_FromDouble (info.threshold_db)) ||
         !itapy_dict_set (diagnostic, "branch", PyLong_FromLong (info.branch)) ||
         !itapy_dict_set (diagnostic, "svd_report", Py_NewRef (report))) {
       Py_CLEAR (out);
       goto done;
     }
-    if (!itapy_dict_set (out, "diagnostics", diagnostic)) {
-      diagnostic = NULL;
-      Py_CLEAR (out);
-      goto done;
-    }
+    if (!itapy_dict_set (out, "diagnostics", diagnostic)) { diagnostic = NULL; Py_CLEAR (out); goto done; }
     diagnostic = NULL;
   }
-  if (!itapy_status (module, status, out, report))
-    Py_CLEAR (out);
+  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
 done:
   Py_XDECREF (report);
   Py_XDECREF (diagnostic);
@@ -406,19 +346,13 @@ py_fippi (PyObject *module, PyObject *args, PyObject *kwargs)
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|O:fippi", keys, &x, &components, &control) ||
       !itapy_input_get (x, &input, "x") || !itapy_control (control, &config.control))
     goto done;
-  if (components <= 0) {
-    PyErr_SetString (PyExc_ValueError, "initial_components must be positive");
-    goto done;
-  }
+  if (components <= 0) { PyErr_SetString (PyExc_ValueError, "initial_components must be positive"); goto done; }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_fippi (input.data, input.rows, input.cols, (size_t)components, &config, &result);
+  Py_BEGIN_ALLOW_THREADS status = ita_fippi (input.data, input.rows, input.cols, (size_t)components, &config, &result);
   Py_END_ALLOW_THREADS if (result) out = extraction_dict (module, result, input.rows);
-  if (PyErr_Occurred ())
-    goto done;
+  if (PyErr_Occurred ()) goto done;
   PyObject *report = result ? itapy_report (&result->report) : NULL;
-  if (!itapy_status (module, status, out, report))
-    Py_CLEAR (out);
+  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
   Py_XDECREF (report);
 done:
   ita_extract_free (result);
@@ -436,17 +370,13 @@ py_band_integral (PyObject *module, PyObject *args, PyObject *kwargs)
   int subtract = 0;
   itapy_input t = {0}, input = {0};
   ita_matrix *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOdd|p:band_integral", keys, &axis, &x, &lower,
-                                    &upper, &subtract) ||
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOdd|p:band_integral", keys, &axis, &x, &lower, &upper, &subtract) ||
       !itapy_input_get (axis, &t, "axis") || !itapy_input_get (x, &input, "x"))
     goto done;
-  if (t.count != input.cols) {
-    PyErr_SetString (PyExc_ValueError, "axis length must equal x columns");
-    goto done;
-  }
+  if (t.count != input.cols) { PyErr_SetString (PyExc_ValueError, "axis length must equal x columns"); goto done; }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_band_integral (t.data, input.data, input.rows, input.cols,
-                                                     lower, upper, subtract, &result);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_band_integral (t.data, input.data, input.rows, input.cols, lower, upper, subtract, &result);
   Py_END_ALLOW_THREADS out = matrix_status (module, status, result);
 done:
   itapy_input_clear (&t);
@@ -468,15 +398,11 @@ py_distance (PyObject *module, PyObject *args, PyObject *kwargs)
       !itapy_input_get (a, &first, "first") || !itapy_input_get (b, &second, "second") ||
       (method && !method_index (method, names, 5, &index)))
     goto done;
-  if (first.count != second.count) {
-    PyErr_SetString (PyExc_ValueError, "distance vector lengths differ");
-    goto done;
-  }
+  if (first.count != second.count) { PyErr_SetString (PyExc_ValueError, "distance vector lengths differ"); goto done; }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status =
       ita_distance (first.data, second.data, first.count, (ita_distance_method)index, &distance);
-  Py_END_ALLOW_THREADS if (itapy_status (module, status, NULL, NULL)) out =
-      PyFloat_FromDouble (distance);
+  Py_END_ALLOW_THREADS if (itapy_status (module, status, NULL, NULL)) out = PyFloat_FromDouble (distance);
 done:
   itapy_input_clear (&first);
   itapy_input_clear (&second);
@@ -491,8 +417,7 @@ py_entropy (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *x;
   itapy_input input = {0};
   ita_matrix *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O:entropy", keys, &x) ||
-      !itapy_input_get (x, &input, "x"))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O:entropy", keys, &x) || !itapy_input_get (x, &input, "x"))
     return NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_entropy (input.data, input.rows, input.cols, &result);
@@ -519,8 +444,7 @@ py_block_average (PyObject *module, PyObject *args, PyObject *kwargs)
     return NULL;
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_block_average (input.data, input.rows, input.cols, (size_t)block, drop, &result);
+  Py_BEGIN_ALLOW_THREADS status = ita_block_average (input.data, input.rows, input.cols, (size_t)block, drop, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
   return matrix_status (module, status, result);
 }
@@ -543,8 +467,7 @@ py_autocorrelation (PyObject *module, PyObject *args, PyObject *kwargs)
     return NULL;
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_autocorrelation (input.data, input.rows, input.cols, (size_t)lag, &result);
+  Py_BEGIN_ALLOW_THREADS status = ita_autocorrelation (input.data, input.rows, input.cols, (size_t)lag, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
   return matrix_status (module, status, result);
 }
@@ -571,8 +494,8 @@ py_lag_distances (PyObject *module, PyObject *args, PyObject *kwargs)
     return NULL;
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_lag_distances (
-      input.data, input.rows, input.cols, (size_t)lag, (ita_distance_method)index, &result);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_lag_distances (input.data, input.rows, input.cols, (size_t)lag, (ita_distance_method)index, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
   return matrix_status (module, status, result);
 }
@@ -582,21 +505,16 @@ static PyObject *
 unmix_dict (PyObject *module, const ita_unmix_result *result)
 {
   PyObject *out = PyDict_New ();
-  if (!out)
-    return NULL;
-  if (!itapy_dict_set (out, "a",
-                       itapy_array (module, result->a->data, result->a->rows, result->a->cols)) ||
-      !itapy_dict_set (out, "s",
-                       itapy_array (module, result->s->data, result->s->rows, result->s->cols)) ||
+  if (!out) return NULL;
+  if (!itapy_dict_set (out, "a", itapy_array (module, result->a->data, result->a->rows, result->a->cols)) ||
+      !itapy_dict_set (out, "s", itapy_array (module, result->s->data, result->s->rows, result->s->cols)) ||
       !itapy_dict_set (out, "residual",
-                       itapy_array (module, result->residual->data, result->residual->rows,
-                                    result->residual->cols)) ||
+                       itapy_array (module, result->residual->data, result->residual->rows, result->residual->cols)) ||
       !itapy_dict_set (out, "report", itapy_report (&result->report)) ||
       !itapy_dict_set (out, "inner_report", itapy_report (&result->inner_report)) ||
       !itapy_dict_set (out, "history",
-                       result->history_length
-                           ? itapy_array (module, result->history, 1, result->history_length)
-                           : Py_NewRef (Py_None))) {
+                       result->history_length ? itapy_array (module, result->history, 1, result->history_length)
+                                              : Py_NewRef (Py_None))) {
     Py_DECREF (out);
     return NULL;
   }
@@ -614,8 +532,7 @@ py_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   itapy_input input = {0}, signals = {0};
   ita_control config = ita_control_default ();
   ita_unmix_result *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|OO:fit", keys, &x, &references, &method,
-                                    &control) ||
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|OO:fit", keys, &x, &references, &method, &control) ||
       !itapy_input_get (x, &input, "x") || !itapy_input_get (references, &signals, "references") ||
       !itapy_control (control, &config) || (method && !method_index (method, names, 3, &index)))
     goto done;
@@ -624,14 +541,12 @@ py_fit (PyObject *module, PyObject *args, PyObject *kwargs)
     goto done;
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_fit (input.data, input.rows, input.cols, signals.data,
-                                           signals.rows, (ita_fit_method)index, &config, &result);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_fit (input.data, input.rows, input.cols, signals.data, signals.rows, (ita_fit_method)index, &config, &result);
   Py_END_ALLOW_THREADS if (result) out = unmix_dict (module, result);
-  if (PyErr_Occurred ())
-    goto done;
+  if (PyErr_Occurred ()) goto done;
   PyObject *report = result ? itapy_report (&result->report) : NULL;
-  if (!itapy_status (module, status, out, report))
-    Py_CLEAR (out);
+  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
   Py_XDECREF (report);
 done:
   ita_unmix_result_free (result);
@@ -654,15 +569,13 @@ py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_unmix_result *result = NULL;
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|O:mcr", keys, &x, &components, &options) ||
       !itapy_input_get (x, &input, "x") || !options_keys (options, config_keys) ||
-      !itapy_bool (options, "nonnegative", &config.nonnegative) ||
-      !itapy_bool (options, "closure", &config.closure) || !seed_option (options, &config.seed) ||
-      !itapy_control (option_value (options, "control"), &config.control) ||
+      !itapy_bool (options, "nonnegative", &config.nonnegative) || !itapy_bool (options, "closure", &config.closure) ||
+      !seed_option (options, &config.seed) || !itapy_control (option_value (options, "control"), &config.control) ||
       !itapy_control (option_value (options, "inner"), &config.inner) ||
       !itapy_optional_input (option_value (options, "fixed"), &fixed, "fixed") ||
       !itapy_optional_input (option_value (options, "initial_s"), &initial, "initial_s"))
     goto done;
-  if (components <= 0 ||
-      (fixed.data && (fixed.cols != input.cols || fixed.rows > (size_t)components)) ||
+  if (components <= 0 || (fixed.data && (fixed.cols != input.cols || fixed.rows > (size_t)components)) ||
       (initial.data && (initial.cols != input.cols || initial.rows != (size_t)components))) {
     PyErr_SetString (PyExc_ValueError, "components or fixed/initial_s shapes are inconsistent");
     goto done;
@@ -671,14 +584,11 @@ py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
   config.fixed_count = fixed.data ? fixed.rows : 0;
   config.initial_s = initial.data;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ita_mcr (input.data, input.rows, input.cols, (size_t)components, &config, &result);
+  Py_BEGIN_ALLOW_THREADS status = ita_mcr (input.data, input.rows, input.cols, (size_t)components, &config, &result);
   Py_END_ALLOW_THREADS if (result) out = unmix_dict (module, result);
-  if (PyErr_Occurred ())
-    goto done;
+  if (PyErr_Occurred ()) goto done;
   PyObject *report = result ? itapy_report (&result->report) : NULL;
-  if (!itapy_status (module, status, out, report))
-    Py_CLEAR (out);
+  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
   Py_XDECREF (report);
 done:
   ita_unmix_result_free (result);
@@ -697,22 +607,19 @@ py_draw_summarise (PyObject *module, PyObject *args, PyObject *kwargs)
   double lower = .025, upper = .975;
   itapy_input input = {0}, threshold = {0};
   ita_draw_summary *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|ddO:draw_summarise", keys, &values, &lower,
-                                    &upper, &thresholds) ||
-      !itapy_input_get (values, &input, "values") ||
-      !itapy_optional_input (thresholds, &threshold, "thresholds"))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|ddO:draw_summarise", keys, &values, &lower, &upper, &thresholds) ||
+      !itapy_input_get (values, &input, "values") || !itapy_optional_input (thresholds, &threshold, "thresholds"))
     goto done;
   if (threshold.data && threshold.count != input.cols) {
     PyErr_SetString (PyExc_ValueError, "threshold length differs from variable count");
     goto done;
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_draw_summarise (input.data, input.rows, input.cols, lower,
-                                                      upper, threshold.data, &result);
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_draw_summarise (input.data, input.rows, input.cols, lower, upper, threshold.data, &result);
   Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   out = PyDict_New ();
-  if (!out)
-    goto done;
+  if (!out) goto done;
   if (!itapy_dict_set (out, "mean", itapy_array (module, result->mean, 1, result->variables)) ||
       !itapy_dict_set (out, "standard_deviation",
                        itapy_array (module, result->standard_deviation, 1, result->variables)) ||
@@ -720,9 +627,8 @@ py_draw_summarise (PyObject *module, PyObject *args, PyObject *kwargs)
       !itapy_dict_set (out, "median", itapy_array (module, result->median, 1, result->variables)) ||
       !itapy_dict_set (out, "upper", itapy_array (module, result->upper, 1, result->variables)) ||
       !itapy_dict_set (out, "exceedance",
-                       result->exceedance
-                           ? itapy_array (module, result->exceedance, 1, result->variables)
-                           : Py_NewRef (Py_None)))
+                       result->exceedance ? itapy_array (module, result->exceedance, 1, result->variables)
+                                          : Py_NewRef (Py_None)))
     Py_CLEAR (out);
 done:
   ita_draw_summary_free (result);
@@ -736,8 +642,7 @@ static int
 draw_dimensions (Py_ssize_t draws, Py_ssize_t rows, Py_ssize_t cols, size_t count)
 {
   if (draws <= 0 || rows <= 0 || cols <= 0 || (size_t)draws > SIZE_MAX / (size_t)rows ||
-      (size_t)draws * (size_t)rows > SIZE_MAX / (size_t)cols ||
-      (size_t)draws * (size_t)rows * (size_t)cols != count) {
+      (size_t)draws * (size_t)rows > SIZE_MAX / (size_t)cols || (size_t)draws * (size_t)rows * (size_t)cols != count) {
     PyErr_SetString (PyExc_ValueError, "draws*rows*cols must match the supplied finite values");
     return 0;
   }
@@ -748,20 +653,17 @@ typedef struct {
   PyObject *module, *callback;
 } callback_context;
 
-/* The outer wrapper deliberately retains the GIL for Python callbacks. Each
-   callback receives an owned copy, so retaining it is safe after return. */
+/* The outer wrapper deliberately retains the GIL for Python callbacks. Each callback receives an owned copy, so retaining it is safe after
+   return. */
 static ita_status
-python_transform (const double *draw, size_t rows, size_t cols, void *opaque, double *output,
-                  size_t output_size)
+python_transform (const double *draw, size_t rows, size_t cols, void *opaque, double *output, size_t output_size)
 {
   callback_context *context = opaque;
   PyObject *argument = itapy_array (context->module, draw, rows, cols);
-  if (!argument)
-    return ITA_ALLOC;
+  if (!argument) return ITA_ALLOC;
   PyObject *answer = PyObject_CallOneArg (context->callback, argument);
   Py_DECREF (argument);
-  if (!answer)
-    return ITA_INVALID;
+  if (!answer) return ITA_INVALID;
   itapy_input values = {0};
   int valid = itapy_input_get (answer, &values, "callback result");
   Py_DECREF (answer);
@@ -769,8 +671,7 @@ python_transform (const double *draw, size_t rows, size_t cols, void *opaque, do
     PyErr_SetString (PyExc_ValueError, "callback output length differs from output_size");
     valid = 0;
   }
-  if (valid)
-    memcpy (output, values.data, output_size * sizeof (double));
+  if (valid) memcpy (output, values.data, output_size * sizeof (double));
   itapy_input_clear (&values);
   return valid ? ITA_OK : ITA_INVALID;
 }
@@ -785,30 +686,20 @@ py_draw_propagate (PyObject *module, PyObject *args, PyObject *kwargs)
   double *input = NULL;
   size_t count = 0;
   ita_matrix *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OnnnnO:draw_propagate", keys, &values, &draws,
-                                    &rows, &cols, &output_size, &transform))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OnnnnO:draw_propagate", keys, &values, &draws, &rows, &cols,
+                                    &output_size, &transform))
     return NULL;
-  if (!PyCallable_Check (transform)) {
-    PyErr_SetString (PyExc_TypeError, "transform must be callable");
-    return NULL;
-  }
-  if (output_size <= 0) {
-    PyErr_SetString (PyExc_ValueError, "output_size must be positive");
-    return NULL;
-  }
-  if (!itapy_flat_get (values, &input, &count, "values") ||
-      !draw_dimensions (draws, rows, cols, count)) {
+  if (!PyCallable_Check (transform)) { PyErr_SetString (PyExc_TypeError, "transform must be callable"); return NULL; }
+  if (output_size <= 0) { PyErr_SetString (PyExc_ValueError, "output_size must be positive"); return NULL; }
+  if (!itapy_flat_get (values, &input, &count, "values") || !draw_dimensions (draws, rows, cols, count)) {
     free (input);
     return NULL;
   }
   callback_context context = {module, transform};
-  ita_status status = ita_draw_propagate (input, (size_t)draws, (size_t)rows, (size_t)cols,
-                                          (size_t)output_size, python_transform, &context, &result);
+  ita_status status = ita_draw_propagate (input, (size_t)draws, (size_t)rows, (size_t)cols, (size_t)output_size,
+                                          python_transform, &context, &result);
   free (input);
-  if (PyErr_Occurred ()) {
-    ita_matrix_free (result);
-    return NULL;
-  }
+  if (PyErr_Occurred ()) { ita_matrix_free (result); return NULL; }
   return matrix_status (module, status, result);
 }
 
@@ -816,8 +707,7 @@ py_draw_propagate (PyObject *module, PyObject *args, PyObject *kwargs)
 static PyObject *
 py_extract_ensemble (PyObject *module, PyObject *args, PyObject *kwargs)
 {
-  static char *keys[] = {"values",     "draws",  "observations", "variables",
-                         "components", "method", "options",      NULL};
+  static char *keys[] = {"values", "draws", "observations", "variables", "components", "method", "options", NULL};
   static const char *const names[] = {"nfindr", "atgp", "ppi"};
   PyObject *values, *method = NULL, *options = Py_None, *out = NULL;
   Py_ssize_t draws, rows, cols, components;
@@ -826,29 +716,22 @@ py_extract_ensemble (PyObject *module, PyObject *args, PyObject *kwargs)
   size_t count = 0;
   ita_extract_options config;
   ita_selection_ensemble *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "Onnnn|OO:extract_ensemble", keys, &values,
-                                    &draws, &rows, &cols, &components, &method, &options) ||
-      !itapy_flat_get (values, &input, &count, "values") ||
-      !draw_dimensions (draws, rows, cols, count) || !extract_options (options, &config) ||
-      (method && !method_index (method, names, 3, &selection)))
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "Onnnn|OO:extract_ensemble", keys, &values, &draws, &rows, &cols,
+                                    &components, &method, &options) ||
+      !itapy_flat_get (values, &input, &count, "values") || !draw_dimensions (draws, rows, cols, count) ||
+      !extract_options (options, &config) || (method && !method_index (method, names, 3, &selection)))
     goto done;
-  if (components <= 0) {
-    PyErr_SetString (PyExc_ValueError, "components must be positive");
-    goto done;
-  }
+  if (components <= 0) { PyErr_SetString (PyExc_ValueError, "components must be positive"); goto done; }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status =
       ita_extract_ensemble (input, (size_t)draws, (size_t)rows, (size_t)cols, (size_t)components,
                             (ita_extract_method)selection, &config, &result);
   Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   out = PyDict_New ();
-  if (!out)
-    goto done;
+  if (!out) goto done;
   size_t signal_shape[] = {(size_t)draws, (size_t)components, (size_t)cols};
-  if (!itapy_dict_set (out, "signals",
-                       itapy_tensor (module, result->signals->data, 3, signal_shape)) ||
-      !itapy_dict_set (out, "indices",
-                       indices_list (result->indices, (size_t)draws * (size_t)components)) ||
+  if (!itapy_dict_set (out, "signals", itapy_tensor (module, result->signals->data, 3, signal_shape)) ||
+      !itapy_dict_set (out, "indices", indices_list (result->indices, (size_t)draws * (size_t)components)) ||
       !itapy_dict_set (out, "selection_frequency",
                        itapy_array (module, result->selection_frequency, 1, (size_t)rows)) ||
       !itapy_dict_set (out, "reports", itapy_reports (result->reports, (size_t)draws)))
@@ -859,9 +742,9 @@ done:
   return out;
 }
 
-/* Every public entry documents shapes, options and interpretation in its
-   docstring; detailed mathematical contracts remain in the shared C guides. */
-#define METHOD(name, function, documentation)                                                      \
+/* Every public entry documents shapes, options and interpretation in its docstring; detailed mathematical contracts remain in the shared C
+   guides. */
+#define METHOD(name, function, documentation)                                                                          \
   {name, (PyCFunction)(void (*) (void))function, METH_VARARGS | METH_KEYWORDS, documentation}
 PyMethodDef itapy_analysis_methods[] = {
     METHOD ("pca", py_pca,

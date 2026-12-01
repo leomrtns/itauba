@@ -1,11 +1,10 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file _native.c
-    \brief Native CPython ownership, buffer conversion and exception machinery.
+   \brief Native CPython ownership, buffer conversion and exception machinery.
 
-    No Python object is stored in process-global mutable state. Module execution
-    creates interpreter-local types and exceptions. Numerical wrappers copy inputs
-    before releasing the GIL; result buffers are immutable and independently owned.
-    Array implements Python's buffer protocol without requiring the NumPy C API. */
+   No Python object is stored in process-global mutable state. Module execution creates interpreter-local types and exceptions. Numerical
+   wrappers copy inputs before releasing the GIL; result buffers are immutable and independently owned. Array implements Python's buffer
+   protocol without requiring the NumPy C API. */
 #include "native.h"
 #include <stdint.h>
 #include <limits.h>
@@ -23,20 +22,16 @@ typedef struct {
 static int
 buffer_number (const char *pointer, const char *format, Py_ssize_t bytes, double *out)
 {
-  if (!format)
-    return 0;
-  if (*format == '@' || *format == '=')
-    ++format;
-  if (format[0] == 0 || format[1] != 0)
-    return 0;
-#define ITAPY_NUMBER(code, type)                                                                   \
-  case code: {                                                                                     \
-    type value;                                                                                    \
-    if (bytes != sizeof value)                                                                     \
-      return 0;                                                                                    \
-    memcpy (&value, pointer, sizeof value);                                                        \
-    *out = (double)value;                                                                          \
-    return 1;                                                                                      \
+  if (!format) return 0;
+  if (*format == '@' || *format == '=') ++format;
+  if (format[0] == 0 || format[1] != 0) return 0;
+#define ITAPY_NUMBER(code, type)                                                                                       \
+  case code: {                                                                                                         \
+    type value;                                                                                                        \
+    if (bytes != sizeof value) return 0;                                                                               \
+    memcpy (&value, pointer, sizeof value);                                                                            \
+    *out = (double)value;                                                                                              \
+    return 1;                                                                                                          \
   }
   switch (*format) {
     ITAPY_NUMBER ('d', double)
@@ -62,15 +57,10 @@ buffer_number (const char *pointer, const char *format, Py_ssize_t bytes, double
 static int
 copy_buffer (PyObject *object, double **data, size_t *ndim, size_t *shape, size_t *count)
 {
-  if (!PyObject_CheckBuffer (object))
-    return 0;
+  if (!PyObject_CheckBuffer (object)) return 0;
   Py_buffer view;
-  if (PyObject_GetBuffer (object, &view, PyBUF_FULL_RO) < 0)
-    return -1;
-  if (view.ndim < 1 || view.ndim > ITAPY_MAX_NDIM) {
-    PyBuffer_Release (&view);
-    return 0;
-  }
+  if (PyObject_GetBuffer (object, &view, PyBUF_FULL_RO) < 0) return -1;
+  if (view.ndim < 1 || view.ndim > ITAPY_MAX_NDIM) { PyBuffer_Release (&view); return 0; }
   size_t total = 1;
   for (int d = 0; d < view.ndim; ++d) {
     if (view.shape[d] <= 0 || (size_t)view.shape[d] > PY_SSIZE_T_MAX / sizeof (double) / total) {
@@ -88,16 +78,11 @@ copy_buffer (PyObject *object, double **data, size_t *ndim, size_t *shape, size_
     return 0; /* Non-native formats can still be converted as Python sequences. */
   }
   double *copy = malloc (total * sizeof (double));
-  if (!copy) {
-    PyBuffer_Release (&view);
-    PyErr_NoMemory ();
-    return -1;
-  }
+  if (!copy) { PyBuffer_Release (&view); PyErr_NoMemory (); return -1; }
   for (size_t i = 0; i < total; ++i) {
     buffer_number (PyBuffer_GetPointer (&view, indices), view.format, view.itemsize, copy + i);
     for (int d = view.ndim - 1; d >= 0; --d) {
-      if (++indices[d] < view.shape[d])
-        break;
+      if (++indices[d] < view.shape[d]) break;
       indices[d] = 0;
     }
   }
@@ -114,8 +99,8 @@ typedef struct {
   int leaf_depth;
 } itapy_builder;
 
-/* Infer a rectangular nested sequence; kernels apply their own finite-value
-   requirements, including Kalman's explicitly masked missing observations. */
+/* Infer a rectangular nested sequence; kernels apply their own finite-value requirements, including Kalman's explicitly masked missing
+   observations. */
 static int
 copy_sequence (PyObject *object, size_t depth, itapy_builder *builder)
 {
@@ -130,19 +115,12 @@ copy_sequence (PyObject *object, size_t depth, itapy_builder *builder)
     }
     builder->leaf_depth = (int)depth;
     double value = PyFloat_AsDouble (object);
-    if (PyErr_Occurred ())
-      return 0;
+    if (PyErr_Occurred ()) return 0;
     if (builder->count == builder->capacity) {
       size_t capacity = builder->capacity ? builder->capacity * 2 : 32;
-      if (capacity < builder->capacity || capacity > PY_SSIZE_T_MAX / sizeof (double)) {
-        PyErr_NoMemory ();
-        return 0;
-      }
+      if (capacity < builder->capacity || capacity > PY_SSIZE_T_MAX / sizeof (double)) { PyErr_NoMemory (); return 0; }
       double *copy = realloc (builder->data, capacity * sizeof (double));
-      if (!copy) {
-        PyErr_NoMemory ();
-        return 0;
-      }
+      if (!copy) { PyErr_NoMemory (); return 0; }
       builder->data = copy;
       builder->capacity = capacity;
     }
@@ -153,11 +131,10 @@ copy_sequence (PyObject *object, size_t depth, itapy_builder *builder)
     PyErr_SetString (PyExc_ValueError, "at most eight array dimensions are supported");
     return 0;
   }
-  /* Snapshot references before conversion: __float__ on an element may mutate
-     the original list, including shrinking it while this loop is running. */
+  /* Snapshot references before conversion: __float__ on an element may mutate the original list, including shrinking it while this loop is
+     running. */
   PyObject *sequence = PySequence_Tuple (object);
-  if (!sequence)
-    return 0;
+  if (!sequence) return 0;
   Py_ssize_t length = PyTuple_GET_SIZE (sequence);
   if (length <= 0 || (builder->shape[depth] && builder->shape[depth] != (size_t)length)) {
     Py_DECREF (sequence);
@@ -165,13 +142,9 @@ copy_sequence (PyObject *object, size_t depth, itapy_builder *builder)
     return 0;
   }
   builder->shape[depth] = (size_t)length;
-  if (builder->ndim < depth + 1)
-    builder->ndim = depth + 1;
+  if (builder->ndim < depth + 1) builder->ndim = depth + 1;
   for (Py_ssize_t i = 0; i < length; ++i)
-    if (!copy_sequence (PyTuple_GET_ITEM (sequence, i), depth + 1, builder)) {
-      Py_DECREF (sequence);
-      return 0;
-    }
+    if (!copy_sequence (PyTuple_GET_ITEM (sequence, i), depth + 1, builder)) { Py_DECREF (sequence); return 0; }
   Py_DECREF (sequence);
   return 1;
 }
@@ -182,14 +155,10 @@ copy_array (PyObject *object, double **data, size_t *ndim, size_t *shape, size_t
 {
   *data = NULL;
   int buffered = copy_buffer (object, data, ndim, shape, count);
-  if (buffered != 0)
-    return buffered > 0;
+  if (buffered != 0) return buffered > 0;
   itapy_builder builder = {0};
   builder.leaf_depth = -1;
-  if (!copy_sequence (object, 0, &builder)) {
-    free (builder.data);
-    return 0;
-  }
+  if (!copy_sequence (object, 0, &builder)) { free (builder.data); return 0; }
   if (builder.ndim == 0 || builder.leaf_depth != (int)builder.ndim) {
     free (builder.data);
     PyErr_SetString (PyExc_ValueError, "expected a rectangular numerical array");
@@ -208,8 +177,7 @@ itapy_input_get (PyObject *object, itapy_input *out, const char *name)
 {
   size_t ndim, shape[ITAPY_MAX_NDIM];
   memset (out, 0, sizeof *out);
-  if (!copy_array (object, &out->data, &ndim, shape, &out->count))
-    return 0;
+  if (!copy_array (object, &out->data, &ndim, shape, &out->count)) return 0;
   if (ndim > 2) {
     itapy_input_clear (out);
     PyErr_Format (PyExc_ValueError, "%s must be a vector or matrix", name);
@@ -249,18 +217,13 @@ itapy_flat_get (PyObject *object, double **out, size_t *count, const char *name)
 static PyObject *
 array_list (const itapy_array_object *self, Py_ssize_t dimension, Py_ssize_t offset)
 {
-  if (dimension == self->ndim)
-    return PyFloat_FromDouble (self->data[offset]);
+  if (dimension == self->ndim) return PyFloat_FromDouble (self->data[offset]);
   PyObject *list = PyList_New (self->shape[dimension]);
-  if (!list)
-    return NULL;
+  if (!list) return NULL;
   Py_ssize_t stride = self->strides[dimension] / (Py_ssize_t)sizeof (double);
   for (Py_ssize_t i = 0; i < self->shape[dimension]; ++i) {
     PyObject *item = array_list (self, dimension + 1, offset + i * stride);
-    if (!item) {
-      Py_DECREF (list);
-      return NULL;
-    }
+    if (!item) { Py_DECREF (list); return NULL; }
     PyList_SET_ITEM (list, i, item);
   }
   return list;
@@ -280,21 +243,16 @@ array_dealloc (itapy_array_object *self)
 static int
 array_buffer (itapy_array_object *self, Py_buffer *view, int flags)
 {
-  if (flags & PyBUF_WRITABLE) {
-    PyErr_SetString (PyExc_BufferError, "Itauba result arrays are read-only");
-    return -1;
-  }
+  if (flags & PyBUF_WRITABLE) { PyErr_SetString (PyExc_BufferError, "Itauba result arrays are read-only"); return -1; }
   if ((flags & PyBUF_F_CONTIGUOUS) == PyBUF_F_CONTIGUOUS) {
     int nontrivial = 0;
-    for (Py_ssize_t d = 0; d < self->ndim; ++d)
-      nontrivial += self->shape[d] > 1;
+    for (Py_ssize_t d = 0; d < self->ndim; ++d) nontrivial += self->shape[d] > 1;
     if (nontrivial > 1) {
       PyErr_SetString (PyExc_BufferError, "Itauba result is C-contiguous, not Fortran-contiguous");
       return -1;
     }
   }
-  if (PyBuffer_FillInfo (view, (PyObject *)self, self->data,
-                         self->count * (Py_ssize_t)sizeof (double), 1, flags) < 0)
+  if (PyBuffer_FillInfo (view, (PyObject *)self, self->data, self->count * (Py_ssize_t)sizeof (double), 1, flags) < 0)
     return -1;
   view->itemsize = flags == PyBUF_SIMPLE ? 1 : sizeof (double);
   view->format = flags & PyBUF_FORMAT ? "d" : NULL;
@@ -310,15 +268,13 @@ array_allocate (PyTypeObject *type, double *data, size_t ndim, const size_t *sha
 {
   size_t count = 1;
   if (!ndim || ndim > ITAPY_MAX_NDIM) {
-    if (take)
-      free (data);
+    if (take) free (data);
     PyErr_SetString (PyExc_ValueError, "result rank must be between one and eight");
     return NULL;
   }
   for (size_t d = 0; d < ndim; ++d) {
     if (!shape[d] || shape[d] > PY_SSIZE_T_MAX / sizeof (double) / count) {
-      if (take)
-        free (data);
+      if (take) free (data);
       PyErr_SetString (PyExc_OverflowError, "result shape does not fit memory");
       return NULL;
     }
@@ -326,8 +282,7 @@ array_allocate (PyTypeObject *type, double *data, size_t ndim, const size_t *sha
   }
   itapy_array_object *self = (itapy_array_object *)type->tp_alloc (type, 0);
   if (!self) {
-    if (take)
-      free (data);
+    if (take) free (data);
     return NULL;
   }
   self->ndim = (Py_ssize_t)ndim;
@@ -339,12 +294,8 @@ array_allocate (PyTypeObject *type, double *data, size_t ndim, const size_t *sha
     stride *= self->shape[d];
   }
   self->data = take ? data : malloc (count * sizeof (double));
-  if (!self->data) {
-    Py_DECREF (self);
-    return PyErr_NoMemory ();
-  }
-  if (!take)
-    memcpy (self->data, data, count * sizeof (double));
+  if (!self->data) { Py_DECREF (self); return PyErr_NoMemory (); }
+  if (!take) memcpy (self->data, data, count * sizeof (double));
   return (PyObject *)self;
 }
 
@@ -354,12 +305,10 @@ array_new (PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
   PyObject *object;
   static char *keywords[] = {"values", NULL};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O:Array", keywords, &object))
-    return NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O:Array", keywords, &object)) return NULL;
   double *data = NULL;
   size_t ndim, shape[ITAPY_MAX_NDIM], count;
-  if (!copy_array (object, &data, &ndim, shape, &count))
-    return NULL;
+  if (!copy_array (object, &data, &ndim, shape, &count)) return NULL;
   return array_allocate (type, data, ndim, shape, 1);
 }
 
@@ -369,14 +318,10 @@ array_shape (itapy_array_object *self, void *closure)
 {
   (void)closure;
   PyObject *tuple = PyTuple_New (self->ndim);
-  if (!tuple)
-    return NULL;
+  if (!tuple) return NULL;
   for (Py_ssize_t d = 0; d < self->ndim; ++d) {
     PyObject *size = PyLong_FromSsize_t (self->shape[d]);
-    if (!size) {
-      Py_DECREF (tuple);
-      return NULL;
-    }
+    if (!size) { Py_DECREF (tuple); return NULL; }
     PyTuple_SET_ITEM (tuple, d, size);
   }
   return tuple;
@@ -406,16 +351,11 @@ array_subscript (itapy_array_object *self, PyObject *key)
 {
   if (PyTuple_Check (key)) {
     Py_ssize_t dimensions = PyTuple_GET_SIZE (key), offset = 0;
-    if (dimensions > self->ndim) {
-      PyErr_SetString (PyExc_IndexError, "too many array indices");
-      return NULL;
-    }
+    if (dimensions > self->ndim) { PyErr_SetString (PyExc_IndexError, "too many array indices"); return NULL; }
     for (Py_ssize_t d = 0; d < dimensions; ++d) {
       Py_ssize_t index = PyNumber_AsSsize_t (PyTuple_GET_ITEM (key, d), PyExc_IndexError);
-      if (PyErr_Occurred ())
-        return NULL;
-      if (index < 0)
-        index += self->shape[d];
+      if (PyErr_Occurred ()) return NULL;
+      if (index < 0) index += self->shape[d];
       if (index < 0 || index >= self->shape[d]) {
         PyErr_SetString (PyExc_IndexError, "array index out of range");
         return NULL;
@@ -425,8 +365,7 @@ array_subscript (itapy_array_object *self, PyObject *key)
     return array_list (self, dimensions, offset);
   }
   PyObject *list = array_list (self, 0, 0);
-  if (!list)
-    return NULL;
+  if (!list) return NULL;
   PyObject *item = PyObject_GetItem (list, key);
   Py_DECREF (list);
   return item;
@@ -445,10 +384,8 @@ static PyObject *
 array_repr (itapy_array_object *self)
 {
   PyObject *shape = array_shape (self, NULL);
-  if (!shape)
-    return NULL;
-  PyObject *result =
-      PyUnicode_FromFormat ("itauba.Array(shape=%R, dtype='float64', readonly=True)", shape);
+  if (!shape) return NULL;
+  PyObject *result = PyUnicode_FromFormat ("itauba.Array(shape=%R, dtype='float64', readonly=True)", shape);
   Py_DECREF (shape);
   return result;
 }
@@ -456,17 +393,14 @@ array_repr (itapy_array_object *self)
 static PyMethodDef array_methods[] = {
     {"tolist", (PyCFunction)array_tolist, METH_NOARGS, "Return an independent nested Python list."},
     {NULL, NULL, 0, NULL}};
-static PyGetSetDef array_getset[] = {
-    {"shape", (getter)array_shape, NULL, "Tuple of logical dimensions.", NULL},
-    {NULL, NULL, NULL, NULL, NULL}};
-static PyType_Slot array_slots[] = {
-    {Py_tp_new, array_new},       {Py_tp_dealloc, array_dealloc},
-    {Py_tp_repr, array_repr},     {Py_tp_methods, array_methods},
-    {Py_tp_getset, array_getset}, {Py_bf_getbuffer, array_buffer},
-    {Py_mp_length, array_length}, {Py_mp_subscript, array_subscript},
-    {Py_sq_item, array_item},     {0, NULL}};
-static PyType_Spec array_spec = {"itauba.Array", sizeof (itapy_array_object), 0, Py_TPFLAGS_DEFAULT,
-                                 array_slots};
+static PyGetSetDef array_getset[] = {{"shape", (getter)array_shape, NULL, "Tuple of logical dimensions.", NULL},
+                                     {NULL, NULL, NULL, NULL, NULL}};
+static PyType_Slot array_slots[] = {{Py_tp_new, array_new},       {Py_tp_dealloc, array_dealloc},
+                                    {Py_tp_repr, array_repr},     {Py_tp_methods, array_methods},
+                                    {Py_tp_getset, array_getset}, {Py_bf_getbuffer, array_buffer},
+                                    {Py_mp_length, array_length}, {Py_mp_subscript, array_subscript},
+                                    {Py_sq_item, array_item},     {0, NULL}};
+static PyType_Spec array_spec = {"itauba.Array", sizeof (itapy_array_object), 0, Py_TPFLAGS_DEFAULT, array_slots};
 
 /* Tensor results are immutable, own a copy and can outlive every input object. */
 PyObject *
@@ -488,10 +422,7 @@ itapy_array (PyObject *module, const double *data, size_t rows, size_t cols)
 PyObject *
 itapy_matrix (PyObject *module, ita_matrix *matrix)
 {
-  if (!matrix) {
-    PyErr_SetString (PyExc_RuntimeError, "missing numerical result");
-    return NULL;
-  }
+  if (!matrix) { PyErr_SetString (PyExc_RuntimeError, "missing numerical result"); return NULL; }
   itapy_module_state *state = PyModule_GetState (module);
   size_t shape[] = {matrix->rows, matrix->cols};
   double *data = matrix->data;
@@ -504,8 +435,7 @@ itapy_matrix (PyObject *module, ita_matrix *matrix)
 PyObject *
 itapy_report (const ita_report *report)
 {
-  if (!report)
-    return Py_NewRef (Py_None);
+  if (!report) return Py_NewRef (Py_None);
   return Py_BuildValue ("{s:i,s:K,s:d}", "reason", (int)report->reason, "iterations",
                         (unsigned long long)report->iterations, "objective", report->objective);
 }
@@ -515,14 +445,10 @@ PyObject *
 itapy_reports (const ita_report *reports, size_t count)
 {
   PyObject *list = PyList_New ((Py_ssize_t)count);
-  if (!list)
-    return NULL;
+  if (!list) return NULL;
   for (size_t i = 0; i < count; ++i) {
     PyObject *item = itapy_report (reports + i);
-    if (!item) {
-      Py_DECREF (list);
-      return NULL;
-    }
+    if (!item) { Py_DECREF (list); return NULL; }
     PyList_SET_ITEM (list, i, item);
   }
   return list;
@@ -532,17 +458,14 @@ itapy_reports (const ita_report *reports, size_t count)
 int
 itapy_status (PyObject *module, ita_status status, PyObject *result, PyObject *report)
 {
-  if (status == ITA_OK)
-    return 1;
-  if (PyErr_Occurred ())
-    return 0;
+  if (status == ITA_OK) return 1;
+  if (PyErr_Occurred ()) return 0;
   itapy_module_state *state = PyModule_GetState (module);
   PyObject *type = status == ITA_ALLOC                                   ? PyExc_MemoryError
                    : status == ITA_CONVERGENCE || status == ITA_INCREASE ? state->convergence
                                                                          : state->error;
   PyObject *exception = PyObject_CallFunction (type, "s", ita_status_string (status));
-  if (!exception)
-    return 0;
+  if (!exception) return 0;
   PyObject *number = PyLong_FromLong (status);
   if (!number || PyObject_SetAttrString (exception, "status", number) < 0 ||
       PyObject_SetAttrString (exception, "result", result ? result : Py_None) < 0 ||
@@ -561,8 +484,7 @@ itapy_status (PyObject *module, ita_status status, PyObject *result, PyObject *r
 int
 itapy_options (PyObject *options)
 {
-  if (!options || options == Py_None || PyDict_Check (options))
-    return 1;
+  if (!options || options == Py_None || PyDict_Check (options)) return 1;
   PyErr_SetString (PyExc_TypeError, "options must be a dict or None");
   return 0;
 }
@@ -571,34 +493,24 @@ itapy_options (PyObject *options)
 int
 itapy_check_keys (PyObject *options, const char *allowed)
 {
-  if (!itapy_options (options))
-    return 0;
-  if (!options || options == Py_None)
-    return 1;
+  if (!itapy_options (options)) return 0;
+  if (!options || options == Py_None) return 1;
   Py_ssize_t position = 0;
   PyObject *key, *value;
   while (PyDict_Next (options, &position, &key, &value)) {
     const char *text = PyUnicode_AsUTF8 (key);
-    if (!text)
-      return 0;
+    if (!text) return 0;
     size_t length = strlen (text);
     const char *candidate = allowed;
     int found = 0;
     while (*candidate) {
-      while (*candidate == ' ')
-        ++candidate;
+      while (*candidate == ' ') ++candidate;
       const char *end = strchr (candidate, ' ');
       size_t span = end ? (size_t)(end - candidate) : strlen (candidate);
-      if (span == length && !strncmp (candidate, text, length)) {
-        found = 1;
-        break;
-      }
+      if (span == length && !strncmp (candidate, text, length)) { found = 1; break; }
       candidate += span;
     }
-    if (!found) {
-      PyErr_Format (PyExc_TypeError, "unknown option: %s", text);
-      return 0;
-    }
+    if (!found) { PyErr_Format (PyExc_TypeError, "unknown option: %s", text); return 0; }
   }
   return 1;
 }
@@ -607,18 +519,14 @@ itapy_check_keys (PyObject *options, const char *allowed)
 int
 itapy_size (PyObject *options, const char *key, size_t *value)
 {
-  if (!itapy_options (options))
-    return 0;
-  if (!options || options == Py_None)
-    return 1;
+  if (!itapy_options (options)) return 0;
+  if (!options || options == Py_None) return 1;
   PyObject *item = PyDict_GetItemString (options, key);
-  if (!item)
-    return 1;
+  if (!item) return 1;
   Py_INCREF (item);
   PyObject *integer = PyNumber_Index (item);
   Py_DECREF (item);
-  if (!integer)
-    return 0;
+  if (!integer) return 0;
   *value = PyLong_AsSize_t (integer);
   Py_DECREF (integer);
   return !PyErr_Occurred ();
@@ -628,22 +536,15 @@ itapy_size (PyObject *options, const char *key, size_t *value)
 int
 itapy_double (PyObject *options, const char *key, double *value)
 {
-  if (!itapy_options (options))
-    return 0;
-  if (!options || options == Py_None)
-    return 1;
+  if (!itapy_options (options)) return 0;
+  if (!options || options == Py_None) return 1;
   PyObject *item = PyDict_GetItemString (options, key);
-  if (!item)
-    return 1;
+  if (!item) return 1;
   Py_INCREF (item);
   *value = PyFloat_AsDouble (item);
   Py_DECREF (item);
-  if (PyErr_Occurred ())
-    return 0;
-  if (!isfinite (*value)) {
-    PyErr_Format (PyExc_ValueError, "%s must be finite", key);
-    return 0;
-  }
+  if (PyErr_Occurred ()) return 0;
+  if (!isfinite (*value)) { PyErr_Format (PyExc_ValueError, "%s must be finite", key); return 0; }
   return 1;
 }
 
@@ -651,18 +552,14 @@ itapy_double (PyObject *options, const char *key, double *value)
 int
 itapy_bool (PyObject *options, const char *key, int *value)
 {
-  if (!itapy_options (options))
-    return 0;
-  if (!options || options == Py_None)
-    return 1;
+  if (!itapy_options (options)) return 0;
+  if (!options || options == Py_None) return 1;
   PyObject *item = PyDict_GetItemString (options, key);
-  if (!item)
-    return 1;
+  if (!item) return 1;
   Py_INCREF (item);
   int truth = PyObject_IsTrue (item);
   Py_DECREF (item);
-  if (truth < 0)
-    return 0;
+  if (truth < 0) return 0;
   *value = truth;
   return 1;
 }
@@ -671,18 +568,13 @@ itapy_bool (PyObject *options, const char *key, int *value)
 int
 itapy_control (PyObject *options, ita_control *control)
 {
-  if (!itapy_options (options))
-    return 0;
-  PyObject *nested =
-      options && options != Py_None ? PyDict_GetItemString (options, "control") : NULL;
-  if (nested) {
-    options = nested;
-  }
+  if (!itapy_options (options)) return 0;
+  PyObject *nested = options && options != Py_None ? PyDict_GetItemString (options, "control") : NULL;
+  if (nested) { options = nested; }
   Py_XINCREF (options);
-  int valid = itapy_check_keys (options, "max_iter abs_tol rel_tol") &&
-              itapy_size (options, "max_iter", &control->max_iter) &&
-              itapy_double (options, "abs_tol", &control->abs_tol) &&
-              itapy_double (options, "rel_tol", &control->rel_tol);
+  int valid =
+      itapy_check_keys (options, "max_iter abs_tol rel_tol") && itapy_size (options, "max_iter", &control->max_iter) &&
+      itapy_double (options, "abs_tol", &control->abs_tol) && itapy_double (options, "rel_tol", &control->rel_tol);
   Py_XDECREF (options);
   return valid;
 }
@@ -691,8 +583,7 @@ itapy_control (PyObject *options, ita_control *control)
 int
 itapy_dict_set (PyObject *dict, const char *key, PyObject *value)
 {
-  if (!value)
-    return 0;
+  if (!value) return 0;
   int status = PyDict_SetItemString (dict, key, value);
   Py_DECREF (value);
   return status == 0;
@@ -727,10 +618,8 @@ module_execute (PyObject *module)
   itapy_module_state *state = PyModule_GetState (module);
   state->array_type = PyType_FromModuleAndSpec (module, &array_spec, NULL);
   state->error = PyErr_NewException ("itauba.Error", PyExc_RuntimeError, NULL);
-  state->convergence =
-      state->error ? PyErr_NewException ("itauba.ConvergenceError", state->error, NULL) : NULL;
-  if (!state->array_type || !state->error || !state->convergence)
-    return -1;
+  state->convergence = state->error ? PyErr_NewException ("itauba.ConvergenceError", state->error, NULL) : NULL;
+  if (!state->array_type || !state->error || !state->convergence) return -1;
   if (PyModule_AddObjectRef (module, "Array", state->array_type) < 0 ||
       PyModule_AddObjectRef (module, "Matrix", state->array_type) < 0 ||
       PyModule_AddObjectRef (module, "Error", state->error) < 0 ||
@@ -739,8 +628,7 @@ module_execute (PyObject *module)
       PyModule_AddFunctions (module, itapy_analysis_methods) < 0 ||
       PyModule_AddFunctions (module, itapy_model_methods) < 0)
     return -1;
-  if (PyModule_AddIntConstant (module, "WITH_BAYES", ITAUBA_WITH_BAYES) < 0)
-    return -1;
+  if (PyModule_AddIntConstant (module, "WITH_BAYES", ITAUBA_WITH_BAYES) < 0) return -1;
   return 0;
 }
 

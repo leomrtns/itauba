@@ -1,5 +1,11 @@
 # Maintaining the C interface
 
+Both projects use the [shared C layout](c-style.md): 120 columns for code,
+140 for block prose, compact short control flow, and comment closing delimiters
+on the final content line. Run `tools/format_c.py` for the complete style;
+clang-format alone does not preserve all compact forms. The return type remains
+above function definitions.
+
 The public interface has seven task headers; [architecture.md](architecture.md)
 is the task-to-header map. Add an algorithm to its existing domain unless its
 data/ownership contract actually introduces another domain. The four historical
@@ -17,7 +23,7 @@ C definitions also carry purpose/implementation comments. Private helpers state
 their numerical role; complex kernels comment the reason for scaling, pivoting,
 constraints, triangular sampling and rollback. Avoid comments that merely
 translate an assignment into English. Use two-space indentation and visible
-function boundaries; the optional `.clang-format` records this layout.
+function boundaries; `.clang-format` and `tools/format_c.py` record this layout.
 
 Keep source dependencies explicit through `internal.h`, never through a public
 umbrella. Related APIs may share a task header yet live in separate objects to

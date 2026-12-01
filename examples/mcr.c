@@ -43,10 +43,8 @@ main (int argc, char **argv)
   }
   components = (size_t)parsed;
   if (argc >= 7) {
-    if (!strcmp (argv[6], "signed"))
-      options.nonnegative = 0;
-    else if (!strcmp (argv[6], "closure"))
-      options.closure = 1;
+    if (!strcmp (argv[6], "signed")) options.nonnegative = 0;
+    else if (!strcmp (argv[6], "closure")) options.closure = 1;
     else if (strcmp (argv[6], "nonnegative")) {
       fprintf (stderr, "Unknown fitting constraint: %s\n", argv[6]);
       return 1;
@@ -62,19 +60,14 @@ main (int argc, char **argv)
     options.seed = (uint64_t)parsed;
   }
   options.control.max_iter = 1000;
-  if (!text_matrix_read (argv[1], &input))
-    return 1;
+  if (!text_matrix_read (argv[1], &input)) return 1;
   status = ita_mcr (input->data, input->rows, input->cols, components, &options, &result);
-  if (!result) {
-    fprintf (stderr, "MCR: %s\n", ita_status_string (status));
-    goto done;
-  }
+  if (!result) { fprintf (stderr, "MCR: %s\n", ita_status_string (status)); goto done; }
   fprintf (stderr, "MCR: %s; stop=%d iterations=%zu RSS=%.17g\n", ita_status_string (status),
            (int)result->report.reason, result->report.iterations, result->report.objective);
   if (!text_matrix_write (argv[3], result->a->data, result->a->rows, result->a->cols) ||
       !text_matrix_write (argv[4], result->s->data, result->s->rows, result->s->cols) ||
-      !text_matrix_write (argv[5], result->residual->data, result->residual->rows,
-                          result->residual->cols))
+      !text_matrix_write (argv[5], result->residual->data, result->residual->rows, result->residual->cols))
     goto done;
   code = status == ITA_OK ? 0 : 2;
 done:

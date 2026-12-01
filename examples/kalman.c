@@ -1,12 +1,11 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file kalman.c
-    \brief Independent Gaussian random walks using only <itauba/kalman.h>.
-    Usage: itauba-kalman input.txt mean.txt variance.txt measurement_variance process_variance
-   [smooth] Here rows are ordered time steps, unlike row-wise baseline correction; columns are
-   simultaneous variables. F=H=I, Q=qI, R=rI, initial mean=0 and initial covariance=R are deliberate
-   demonstration assumptions, not fitted parameters. Optional smooth uses all rows; otherwise output
-   is causal filtered moments. Output variance.txt contains marginal diagonal variances, not full
-   temporal covariance. Both outputs are n*p; see docs/kalman.md before interpreting them. */
+   \brief Independent Gaussian random walks using only <itauba/kalman.h>.
+   Usage: itauba-kalman input.txt mean.txt variance.txt measurement_variance process_variance [smooth] Here rows are ordered time steps,
+   unlike row-wise baseline correction; columns are simultaneous variables. F=H=I, Q=qI, R=rI, initial mean=0 and initial covariance=R are
+   deliberate demonstration assumptions, not fitted parameters. Optional smooth uses all rows; otherwise output is causal filtered moments.
+   Output variance.txt contains marginal diagonal variances, not full temporal covariance. Both outputs are n*p; see docs/kalman.md before
+   interpreting them. */
 #include "itauba/kalman.h"
 #include "text_matrix.h"
 #include <errno.h>
@@ -35,21 +34,18 @@ main (int argc, char **argv)
     char *end;
     errno = 0;
     variance[i] = strtod (argv[4 + i], &end);
-    if (errno || !*argv[4 + i] || *end || !isfinite (variance[i]) || variance[i] < 0 ||
-        (!i && variance[i] == 0)) {
+    if (errno || !*argv[4 + i] || *end || !isfinite (variance[i]) || variance[i] < 0 || (!i && variance[i] == 0)) {
       fprintf (stderr, "Require finite measurement variance>0 and process variance>=0\n");
       return 1;
     }
   }
-  if (!text_matrix_read (argv[1], &input))
-    goto done;
+  if (!text_matrix_read (argv[1], &input)) goto done;
   size_t n = input->rows, p = input->cols;
   if (ita_matrix_new (p, p, &identity) != ITA_OK || ita_matrix_new (p, p, &q) != ITA_OK ||
       ita_matrix_new (p, p, &r) != ITA_OK)
     goto done;
   initial_mean = calloc (p, sizeof (double));
-  if (!initial_mean)
-    goto done;
+  if (!initial_mean) goto done;
   for (size_t j = 0; j < p; ++j) {
     identity->data[j * p + j] = 1;
     q->data[j * p + j] = variance[1];
@@ -64,29 +60,19 @@ main (int argc, char **argv)
                             .initial_mean = initial_mean,
                             .initial_covariance = r->data};
   ita_status status = ita_kalman_filter (input->data, n, p, NULL, &model, &filter);
-  if (status != ITA_OK) {
-    fprintf (stderr, "Kalman: %s\n", ita_status_string (status));
-    goto done;
-  }
+  if (status != ITA_OK) { fprintf (stderr, "Kalman: %s\n", ita_status_string (status)); goto done; }
   const double *mean = filter->filtered_mean, *covariance = filter->filtered_covariance;
   if (argc == 7) {
     status = ita_kalman_smooth (filter, &smooth);
-    if (status != ITA_OK) {
-      fprintf (stderr, "Kalman smoother: %s\n", ita_status_string (status));
-      goto done;
-    }
+    if (status != ITA_OK) { fprintf (stderr, "Kalman smoother: %s\n", ita_status_string (status)); goto done; }
     mean = smooth->mean;
     covariance = smooth->covariance;
   }
-  fprintf (stderr, "Gaussian independent random walks: log marginal likelihood=%.17g\n",
-           filter->log_likelihood);
-  if (!text_matrix_write (argv[2], mean, n, p))
-    goto done;
+  fprintf (stderr, "Gaussian independent random walks: log marginal likelihood=%.17g\n", filter->log_likelihood);
+  if (!text_matrix_write (argv[2], mean, n, p)) goto done;
   for (size_t t = 0; t < n; ++t)
-    for (size_t j = 0; j < p; ++j)
-      input->data[t * p + j] = covariance[(t * p + j) * p + j];
-  if (!text_matrix_write (argv[3], input->data, n, p))
-    goto done;
+    for (size_t j = 0; j < p; ++j) input->data[t * p + j] = covariance[(t * p + j) * p + j];
+  if (!text_matrix_write (argv[3], input->data, n, p)) goto done;
   code = 0;
 done:
   free (initial_mean);

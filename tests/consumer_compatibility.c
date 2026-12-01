@@ -13,9 +13,10 @@
 #include <itauba/analysis.h>
 #include <itauba/bayes.h>
 
-int main(void)
+int
+main (void)
 {
   /* Compile declarations only; Bayesian-disabled builds must also accept this. */
-  return sizeof(ita_lowess_options)==0 || sizeof(ita_vca_options)==0 ||
-         sizeof(ita_bayes_smooth_options)==0 || sizeof(ita_bayes_extended_options)==0;
+  return sizeof (ita_lowess_options) == 0 || sizeof (ita_vca_options) == 0 || sizeof (ita_bayes_smooth_options) == 0 ||
+         sizeof (ita_bayes_extended_options) == 0;
 }
