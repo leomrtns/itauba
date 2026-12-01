@@ -15,7 +15,7 @@ BUILD ?= build
 CORE_PREFIX := $(abspath $(BUILD)/foundation-installed)
 CORE_LIBRARY := $(CORE_PREFIX)/lib/libcurupixa_core.a
 ifneq ($(strip $(CURUPIXA_SOURCE_DIR)),)
-CORE_INPUTS := $(wildcard $(CURUPIXA_SOURCE_DIR)/lib/*.c $(CURUPIXA_SOURCE_DIR)/lib/*.h $(CURUPIXA_SOURCE_DIR)/CMakeLists.txt)
+CORE_INPUTS := $(wildcard $(CURUPIXA_SOURCE_DIR)/src/*.c $(CURUPIXA_SOURCE_DIR)/src/*.h $(CURUPIXA_SOURCE_DIR)/include/curupixa/*.h $(CURUPIXA_SOURCE_DIR)/CMakeLists.txt)
 endif
 CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include/curupixa
 CFLAGS ?= -O2 -g
@@ -128,6 +128,7 @@ check-modules: $(BUILD)/consumer-signal $(BUILD)/consumer-metrics $(BUILD)/consu
 # Optional maintainer check; ordinary library builds/C tests need no Python.
 check-docs:
 	python3 tests/check_api_docs.py
+	python3 tools/module_map.py
 
 check-python: $(BUILD)/libitauba.so
 ifeq ($(WITH_BAYES),0)

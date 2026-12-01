@@ -42,6 +42,12 @@ The native package has its own [Python API guide](docs/python.md),
 [build and ownership validation](docs/validation-native.md), and a
 [standalone Python example](examples/python_native.py).
 
+Public headers live in `include/itauba/`; implementation and private headers
+live in `src/`. Split implementations carry their module prefix, such as
+`signal_baseline.c` and `analysis_selection.c`. Header/source comments and the
+[generated source map](docs/source-map.md) show which files implement each
+public interface. Include names and function signatures are unchanged.
+
 ## Build and install
 
 The default build provides the C library and a native CPython package. It needs

@@ -59,12 +59,12 @@ the smaller public header set:
 | Implementation files | Responsibility |
 | --- | --- |
 | `core.c` | Itauba storage, validation and quantiles |
-| `foundation.c`, `linalg.c`, `svd.c`, `random.c` | Small status/QR/SVD/random adapters to Curupixa's shared foundation |
-| `signal.c`, `baseline.c`, `background.c`, `smoothing.c` | Row transforms, baseline methods, background decompositions, LOWESS/splines |
-| `analysis.c`, `metrics.c`, `timeseries.c` | PCA, vector/integration summaries, ordered-row summaries |
-| `selection.c`, `extraction.c` | N-FINDR/ATGP/PPI and VCA/FIPPI |
+| `core_foundation.c`, `core_linalg.c`, `core_svd.c`, `core_random.c` | Small status/QR/SVD/random adapters to Curupixa's shared foundation |
+| `signal.c`, `signal_baseline.c`, `signal_background.c`, `signal_smoothing.c` | Row transforms, baseline methods, background decompositions, LOWESS/splines |
+| `analysis.c`, `analysis_metrics.c`, `analysis_timeseries.c` | PCA, vector/integration summaries, ordered-row summaries |
+| `analysis_selection.c`, `analysis_extraction.c` | N-FINDR/ATGP/PPI and VCA/FIPPI |
 | `unmix.c`, `kalman.c` | Constrained factor fits and state-space inference |
-| `uncertainty.c`, `selection_ensemble.c` | Generic draw operations and extraction-dependent ensembles |
+| `uncertainty.c`, `uncertainty_selection.c` | Generic draw operations and extraction-dependent ensembles |
 | `bayes.c`, `bayes_smoothing.c`, `bayes_extended.c` | Separate probabilistic models |
 
 This removes unnecessary object dependencies: storage does not pull random
@@ -76,9 +76,9 @@ The archive normally selects required objects automatically. For embedding a
 subset of sources, retain `src/internal.h` privately and include the public
 directory. For example, a draw-summary-only executable can compile `core.c`
 and `uncertainty.c`; a band-integral executable can compile `core.c` and
-`metrics.c`. Normalisation/interpolation share `signal.c` with SG and therefore
-also require `linalg.c`, `foundation.c` and the Curupixa QR kernel, but not
-`svd.c` or any sampler. This is a real source
+`analysis_metrics.c`. Normalisation/interpolation share `signal.c` with SG and therefore
+also require `core_linalg.c`, `core_foundation.c` and the Curupixa QR kernel, but not
+`core_svd.c` or any sampler. This is a real source
 dependency, not something an additional include can resolve.
 
 Shared libraries contain all selected objects. To exclude Bayesian sampler

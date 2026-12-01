@@ -202,6 +202,8 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_test(NAME public_api_documentation
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_api_docs.py")
+    add_test(NAME module_source_map
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/module_map.py")
   endif()
   include(CheckLanguage)
   check_language(CXX)
