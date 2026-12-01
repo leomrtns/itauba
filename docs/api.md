@@ -1,6 +1,8 @@
 # C API, storage and failures
 
-Include `<itauba.h>` for the complete interface or one of `<itauba/core.h>`, `<itauba/signal.h>`, `<itauba/analysis.h>`, `<itauba/unmix.h>` and `<itauba/bayes.h>` for a narrower dependency. Public headers contain C++ linkage guards. The library does not start threads, alter a process-wide random generator or retain process-global mutable analysis state. Different calls can run concurrently when callers provide independent mutable outputs and random states.
+Include `<itauba.h>` for all declarations, or an individual module header for the interface you need. Basic corrections use `<itauba/signal.h>`, smoothing uses `<itauba/smoothing.h>`, matrix analysis uses `<itauba/analysis.h>`, additional extraction methods use `<itauba/extraction.h>`, unmixing uses `<itauba/unmix.h>` and state estimation uses `<itauba/kalman.h>`. Generic uncertainty propagation is in `<itauba/uncertainty.h>`. Optional posterior sampling interfaces are in `<itauba/bayes.h>`, `<itauba/bayes_smoothing.h>` and `<itauba/bayes_extended.h>`.
+
+Every public header compiles independently and contains C++ linkage guards. Deterministic headers do not include Bayesian headers. Including the umbrella supplies declarations and creates no execution or link requirement for an unused sampler. [The architecture guide](architecture.md) gives the dependency order and shows how to build without Bayesian modules. The library does not start threads, alter a process-wide random generator or retain process-global mutable analysis state. Different calls can run concurrently when callers provide independent mutable outputs and random states.
 
 ## Dimensions and coordinate conventions
 
@@ -16,7 +18,7 @@ Input arrays are borrowed read-only for the duration of a call. The library neve
 
 Convenience transformations return an allocated `ita_matrix *`. Its `rows`, `cols` and `data` fields describe independently owned storage. Release the complete object with `ita_matrix_free`; do not free `data` separately. `ita_matrix_free(NULL)` is allowed. `ita_matrix_copy` copies the values; modifying the result never modifies the input. Arrays supplied to `_into` calls belong to the caller and must have the documented capacity. Inputs and outputs must not overlap unless a function explicitly permits it.
 
-Compound results own their nested allocations. Destroy an `ita_unmix_result` with `ita_unmix_result_free`, an `ita_polish` with `ita_polish_free`, PCA and extraction results with their documented destruction functions, and an `ita_bayes_result` with `ita_bayes_result_free`. The despiking mask is a separate byte array released with `ita_free`. Never mix a compound result's destructor with manual destruction of its fields.
+Compound results own their nested allocations. Destroy an `ita_unmix_result` with `ita_unmix_result_free`, an `ita_polish` with `ita_polish_free`, PCA and extraction results with their documented destruction functions, and an `ita_bayes_result` with `ita_bayes_result_free`. Spline, Kalman, extended posterior and draw-summary results also have dedicated destructors named in their headers. The despiking mask is a separate byte array released with `ita_free`. Never mix a compound result's destructor with manual destruction of its fields.
 
 Allocation-returning calls initialise their result pointer to `NULL` before validation. Optimisation interfaces explicitly document exceptions where `ITA_CONVERGENCE` or `ITA_INCREASE` returns an owned final iterate. Inspect the status before using the result, and destroy every non-NULL result, including these diagnostic iterates. A caller-owned output may contain partial work on error and should be disregarded unless the interface states otherwise.
 
@@ -58,3 +60,9 @@ All fixed reference signals are retained in every `S` draw at their exact suppli
 [`examples/python_api.py`](../examples/python_api.py) is a runnable standard-library `ctypes` example. Declare `argtypes` and `restype` for every used symbol. NumPy inputs should be finite, C-contiguous arrays of dtype `float64`, with their owner kept alive until the call returns. Use `np.ctypeslib.as_array` to view a C result, then `.copy()` before its destructor runs. A view into freed C memory is invalid. Python's allocator must never free Itauba's buffers.
 
 For a larger binding, CFFI or an extension module can wrap destruction in Python context managers and expose structured reports. No Python extension or wheel is distributed in this release; the ABI is the public C interface and may evolve before a stable version.
+
+## Propagating uncertainty through a calculation
+
+`ita_draw_propagate` accepts a collection of same-shaped matrices, a callback and caller-owned context. The callback receives one borrowed input draw and output storage. It can invoke deterministic Itauba functions, write a scientific summary, and destroy any temporary result it creates. It must not retain or free the borrowed buffers. A callback error aborts the collection instead of dropping that draw. The returned matrix has one row per successful input draw and one column per requested summary value.
+
+`ita_draw_summarise` computes marginal means, sample standard deviations, interpolated quantiles and optional positive-threshold exceedance frequencies from these outputs. It does not diagnose MCMC mixing, align free factors or provide a point-mass absence probability. `ita_extract_ensemble` reruns N-FINDR, ATGP or PPI on each supplied input draw and reports observed-row selection frequencies. Those frequencies reflect the supplied draw law and algorithm, not calibrated physical purity. See [the uncertainty guide](uncertainty.md) for posterior-specific examples and limits.

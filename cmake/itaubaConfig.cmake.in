@@ -1,0 +1,4 @@
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/itaubaTargets.cmake")
+set(ITAUBA_WITH_BAYES @ITAUBA_WITH_BAYES@)
+check_required_components(itauba)

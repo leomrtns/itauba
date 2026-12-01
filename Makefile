@@ -4,31 +4,56 @@ AR ?= ar
 CXX ?= c++
 PREFIX ?= /usr/local
 DESTDIR ?=
+WITH_BAYES ?= 1
+WITH_EXAMPLES ?= 1
 BUILD ?= build
 CPPFLAGS += -Iinclude
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -fPIC
 LDLIBS += -lm
 SOURCES := $(wildcard src/*.c)
+TEST_SOURCES := $(wildcard tests/test_*.c)
+ifeq ($(WITH_BAYES),0)
+SOURCES := $(filter-out $(wildcard src/bayes*.c),$(SOURCES))
+TEST_SOURCES := $(filter-out $(wildcard tests/test_bayes*.c),$(TEST_SOURCES))
+ALLOCATION_CHECK :=
+else
+ALLOCATION_SOURCES := $(wildcard tests/check_allocation*.c)
+ALLOCATION_CHECK := $(patsubst tests/%.c,$(BUILD)/%,$(ALLOCATION_SOURCES))
+endif
 OBJECTS := $(patsubst src/%.c,$(BUILD)/%.o,$(SOURCES))
 HEADERS := $(wildcard include/itauba/*.h) include/itauba.h src/internal.h
-TESTS := $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/test_*.c))
-EXAMPLES := $(BUILD)/itauba-baseline $(BUILD)/itauba-mcr
+TESTS := $(patsubst tests/%.c,$(BUILD)/%,$(TEST_SOURCES))
+EXAMPLE_SOURCES := $(filter-out examples/text_matrix.c,$(wildcard examples/*.c))
+ifeq ($(WITH_BAYES),0)
+EXAMPLE_SOURCES := $(filter-out $(wildcard examples/bayes*.c),$(EXAMPLE_SOURCES))
+endif
+EXAMPLES := $(patsubst examples/%.c,$(BUILD)/itauba-%,$(EXAMPLE_SOURCES))
+ifeq ($(WITH_EXAMPLES),0)
+EXAMPLES :=
+endif
 
-.PHONY: all check check-python examples install check-install sanitize clean
+.PHONY: all check check-python check-headers check-modules examples install check-install sanitize clean FORCE
 all: $(BUILD)/libitauba.a $(BUILD)/libitauba.so examples
 
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/%.o: src/%.c $(HEADERS) | $(BUILD)
+# Changing module selection in the same BUILD directory must replace the archive,
+# since ar otherwise retains members removed from its input list.
+$(BUILD)/.module-config: FORCE | $(BUILD)
+	@printf '%s\n' 'WITH_BAYES=$(WITH_BAYES)' > $@.tmp
+	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else $(RM) $@.tmp; fi
+
+$(BUILD)/%.o: src/%.c $(HEADERS) $(BUILD)/.module-config | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/libitauba.a: $(OBJECTS)
-	$(AR) rcs $@ $^
+$(BUILD)/libitauba.a: $(OBJECTS) $(BUILD)/.module-config
+	$(RM) $@
+	$(AR) rcs $@ $(OBJECTS)
 
-$(BUILD)/libitauba.so: $(OBJECTS)
-	$(CC) $(LDFLAGS) -shared -Wl,-soname,libitauba.so -o $@ $^ $(LDLIBS)
+$(BUILD)/libitauba.so: $(OBJECTS) $(BUILD)/.module-config
+	$(CC) $(LDFLAGS) -shared -Wl,-soname,libitauba.so -o $@ $(OBJECTS) $(LDLIBS)
 
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
@@ -36,18 +61,36 @@ $(BUILD)/test_%: tests/test_%.c $(BUILD)/libitauba.a
 $(BUILD)/check_allocation: tests/check_allocation.c $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=free $(LDLIBS) -o $@
 
+$(BUILD)/check_allocation_extensions: tests/check_allocation_extensions.c $(BUILD)/libitauba.a
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=free $(LDLIBS) -o $@
+
 examples: $(EXAMPLES)
 
 $(BUILD)/itauba-%: examples/%.c examples/text_matrix.c examples/text_matrix.h $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iexamples $< examples/text_matrix.c $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
 
-check: $(TESTS) $(BUILD)/check_allocation
+check: $(TESTS) $(ALLOCATION_CHECK) check-headers check-modules
 	@test -n "$(TESTS)" || { echo 'No C tests found'; exit 1; }
 	@set -e; for test in $(TESTS); do echo "Running $$test"; "$$test"; done
-	$(BUILD)/check_allocation
+	$(if $(ALLOCATION_CHECK),@set -e; for test in $(ALLOCATION_CHECK); do "$$test"; done,@echo 'Bayesian-disabled build: full-library allocation sweep is not selected')
+
+check-headers: | $(BUILD)
+	CC='$(CC)' CXX='$(CXX)' CPPFLAGS='$(CPPFLAGS)' sh tests/check_headers.sh
+
+$(BUILD)/consumer-signal: tests/consumer_signal.c $(BUILD)/libitauba.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
+
+check-modules: $(BUILD)/consumer-signal
+	$(BUILD)/consumer-signal
+	sh tests/check_no_bayes.sh $(BUILD)/consumer-signal
 
 check-python: $(BUILD)/libitauba.so
+ifeq ($(WITH_BAYES),0)
+	@echo 'The complete Python reference suite requires WITH_BAYES=1; use make check for the selected deterministic modules.'
+else
 	python3 tests/reference_checks.py $(abspath $(BUILD)/libitauba.so)
+	$(if $(wildcard tests/extension_checks.py),python3 tests/extension_checks.py $(abspath $(BUILD)/libitauba.so),@echo 'No extension reference suite present')
+endif
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/include/itauba $(DESTDIR)$(PREFIX)/lib/pkgconfig $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/doc/itauba
@@ -55,7 +98,7 @@ install: all
 	install -m 644 include/itauba/*.h $(DESTDIR)$(PREFIX)/include/itauba/
 	install -m 644 $(BUILD)/libitauba.a $(DESTDIR)$(PREFIX)/lib/
 	install -m 755 $(BUILD)/libitauba.so $(DESTDIR)$(PREFIX)/lib/
-	install -m 755 $(EXAMPLES) $(DESTDIR)$(PREFIX)/bin/
+	$(if $(EXAMPLES),install -m 755 $(EXAMPLES) $(DESTDIR)$(PREFIX)/bin/,@echo 'Examples disabled')
 	install -m 644 LICENSE README.md docs/*.md $(DESTDIR)$(PREFIX)/share/doc/itauba/
 	sed 's|@PREFIX@|$(PREFIX)|g' itauba.pc.in > $(BUILD)/itauba.pc
 	install -m 644 $(BUILD)/itauba.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/
@@ -71,4 +114,4 @@ sanitize:
 	$(MAKE) BUILD=$(BUILD)/sanitize CFLAGS='-O1 -g -std=c99 -Wall -Wextra -Wpedantic -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer' LDFLAGS='-fsanitize=address,undefined' check
 
 clean:
-	$(RM) $(OBJECTS) $(BUILD)/libitauba.a $(BUILD)/libitauba.so $(TESTS) $(EXAMPLES) $(BUILD)/check_allocation $(BUILD)/consumer $(BUILD)/consumer-cpp $(BUILD)/itauba.pc
+	$(RM) $(OBJECTS) $(BUILD)/libitauba.a $(BUILD)/libitauba.so $(TESTS) $(EXAMPLES) $(BUILD)/check_allocation $(BUILD)/consumer $(BUILD)/consumer-cpp $(BUILD)/consumer-signal $(BUILD)/itauba.pc $(BUILD)/.module-config

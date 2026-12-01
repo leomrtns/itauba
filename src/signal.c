@@ -5,6 +5,20 @@
 
 static double coordinate(const double *axis, size_t i) { return axis ? axis[i] : (double)i; }
 
+/* Interpolation fraction without assuming long double has a wider exponent
+   range than double (it need not on every C implementation). */
+static long double axis_fraction(double value, double left, double right)
+{
+  long double numerator = (long double)value-left, denominator = (long double)right-left;
+  /* Use the scaled path whenever the double span overflows, even on machines
+     with wider long double, so this path is exercised by ordinary tests. */
+  double narrow_numerator = value-left, narrow_denominator = right-left;
+  if (isfinite(narrow_numerator) && isfinite(narrow_denominator)) return numerator/denominator;
+  double scale = fmax(fabs(left),fmax(fabs(right),fabs(value)));
+  long double a = (long double)left/scale, b = (long double)right/scale, v = (long double)value/scale;
+  return (v-a)/(b-a);
+}
+
 ita_status ita_normalise_into(const double *x, size_t rows, size_t cols,
                              ita_normalisation method, const double *axis, double *out)
 {
@@ -85,7 +99,7 @@ ita_status ita_resample(const double *x, size_t rows, size_t cols, const double 
   size_t left = 0;
   for (size_t j = 0; j < new_cols; ++j) {
     while (left + 2 < cols && axis[left+1] < new_axis[j]) ++left;
-    long double f = ((long double)new_axis[j] - axis[left]) / ((long double)axis[left+1] - axis[left]);
+    long double f = axis_fraction(new_axis[j],axis[left],axis[left+1]);
     for (size_t i = 0; i < rows; ++i)
       (*out)->data[i*new_cols+j] = (double)((1-f)*x[i*cols+left] + f*x[i*cols+left+1]);
   }
@@ -238,10 +252,8 @@ static ita_status polynomial_row(const double *x, size_t n, const double *axis,
   if (!design || !target || !beta || !previous) {
     free(design); free(target); free(beta); free(previous); return ITA_ALLOC;
   }
-  double first = coordinate(axis,0);
-  long double span = (long double)coordinate(axis,n-1)-first;
   for (size_t j = 0; j < n; ++j) {
-    double t = (double)(2*((long double)coordinate(axis,j)-first)/span-1), power = 1;
+    double t = (double)(2*axis_fraction(coordinate(axis,j),coordinate(axis,0),coordinate(axis,n-1))-1), power = 1;
     for (size_t k = 0; k < p; ++k) { design[j*p+k] = power; power *= t; }
   }
   memcpy(target,x,n*sizeof(double));
@@ -280,9 +292,12 @@ static ita_status direct_baseline(const double *x, size_t n, const double *axis,
     for (size_t j = 0; j < n; ++j) {
       while (count >= 2) {
         size_t a = hull[count-2], c = hull[count-1];
-        long double cross = ((long double)coordinate(axis,c)-coordinate(axis,a))*((long double)x[j]-x[a])
-                          - ((long double)x[c]-x[a])*((long double)coordinate(axis,j)-coordinate(axis,a));
-        if (cross > 0) break;
+        long double f = axis_fraction(coordinate(axis,c),coordinate(axis,a),coordinate(axis,j));
+        long double line = (1-f)*x[a]+f*x[j];
+        if (!isfinite(line)) { free(hull); return ITA_NUMERIC; }
+        /* This comparison has the same sign as the orientation determinant,
+           without multiplying potentially enormous coordinate differences. */
+        if (line > x[c]) break;
         --count;
       }
       hull[count++] = j;
@@ -290,8 +305,7 @@ static ita_status direct_baseline(const double *x, size_t n, const double *axis,
     for (size_t h = 1; h < count; ++h) {
       size_t left = hull[h-1], right = hull[h];
       for (size_t j = left; j <= right; ++j) {
-        long double f = ((long double)coordinate(axis,j)-coordinate(axis,left)) /
-                        ((long double)coordinate(axis,right)-coordinate(axis,left));
+        long double f = axis_fraction(coordinate(axis,j),coordinate(axis,left),coordinate(axis,right));
         b[j] = (double)((1-f)*x[left]+f*x[right]);
       }
     }
@@ -418,8 +432,7 @@ ita_status ita_despike(const double *x, size_t rows, size_t cols, const double *
       while (j < cols && candidate[j]) ++j;
       if (start && j < cols && j-start <= max_width)
         for (size_t h = start; h < j; ++h) {
-          long double f = ((long double)coordinate(axis,h)-coordinate(axis,start-1)) /
-                          ((long double)coordinate(axis,j)-coordinate(axis,start-1));
+          long double f = axis_fraction(coordinate(axis,h),coordinate(axis,start-1),coordinate(axis,j));
           z->data[i*cols+h] = (double)((1-f)*v[start-1]+f*v[j]); flags[i*cols+h] = 1;
         }
     }
@@ -465,13 +478,11 @@ ita_status ita_emsc(const double *x, size_t rows, size_t cols, const double *axi
   if (!ita_product(cols,p,sizeof(double))) return ITA_OVERFLOW;
   double *design = malloc(cols*p*sizeof(double)), *beta = malloc(p*sizeof(double));
   if (!design || !beta) { free(design); free(beta); return ITA_ALLOC; }
-  double first = coordinate(axis,0);
-  long double span = (long double)coordinate(axis,cols-1)-first;
   for (size_t j = 0; j < cols; ++j) {
     long double mean = 0;
     if (!reference) for (size_t i = 0; i < rows; ++i) mean += x[i*cols+j]/(long double)rows;
     design[j*p] = reference ? reference[j] : (double)mean;
-    double t = (double)(2*((long double)coordinate(axis,j)-first)/span-1), power = 1;
+    double t = (double)(2*axis_fraction(coordinate(axis,j),coordinate(axis,0),coordinate(axis,cols-1))-1), power = 1;
     for (size_t h = 1; h < p; ++h) { design[j*p+h] = power; power *= t; }
   }
   ita_matrix *z = NULL;

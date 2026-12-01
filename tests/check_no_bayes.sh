@@ -1,0 +1,13 @@
+#!/bin/sh
+# Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT
+set -eu
+if ! command -v nm >/dev/null 2>&1; then
+  echo 'nm unavailable: optional linked-symbol inspection was not run'
+  exit 0
+fi
+symbols=$(nm "$1")
+if printf '%s\n' "$symbols" | LC_ALL=C grep -E ' [A-Za-z?] _?ita_bayes' >/dev/null; then
+  echo 'A signal-only static consumer pulled a Bayesian symbol' >&2
+  exit 1
+fi
+echo 'Signal-only static consumer contains no Bayesian symbols'

@@ -12,3 +12,17 @@ jobs:
       - run: make -j2
       - run: make check check-python check-install
       - run: make sanitize
+      - run: make -j2 BUILD=build/no-bayes WITH_BAYES=0 check
+      - run: cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/cmake --parallel 2
+      - run: ctest --test-dir build/cmake --output-on-failure
+      - run: cmake -S . -B build/cmake-no-bayes -DITAUBA_WITH_BAYES=OFF -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/cmake-no-bayes --parallel 2
+      - run: ctest --test-dir build/cmake-no-bayes --output-on-failure
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/cmake -DITAUBA_BUILD_EXAMPLES=OFF
+      - run: cmake --build build/cmake --config Release --parallel 2
+      - run: ctest --test-dir build/cmake -C Release --output-on-failure

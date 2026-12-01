@@ -254,11 +254,16 @@ alignment. Unit-normalising signals with compensating contribution scaling
 defines derived parameters; it does not leave the prior on the original factors
 unchanged. Report ambiguities when a reliable alignment is unavailable.
 
-The current model excludes closure, uncertain references, acquisition hierarchy,
+This original non-negative model excludes closure, uncertain references, acquisition hierarchy,
 heteroscedastic or robust noise, automatic relevance determination, missing data
 and temporal dependence across observation rows. Priors over baseline channels
 do not create a temporal model over rows. These are extensions, not properties
-of the implemented sampler.
+of this sampler. A separate [extended reference model](bayesian-extensions.md)
+now implements uncertain signed Gaussian references, acquisition hierarchy and
+Student-t errors. [Kalman inference](kalman.md) supplies signed linear Gaussian
+state dynamics. [Posterior smoothing](bayesian-smoothing.md) and
+[draw propagation](uncertainty.md) provide other uncertainty calculations;
+these do not silently change the non-negative model defined here.
 
 ## Independent validation
 
