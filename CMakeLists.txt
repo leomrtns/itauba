@@ -45,7 +45,7 @@ else()
     set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
     FetchContent_Declare(curupixa
       GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
-      GIT_TAG 107866d2030b8cd3ab70432add15f96b6ae8d263
+      GIT_TAG c3072dff06020f8059d96ab8cc712279e72871b1
       GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(curupixa)
   endif()

@@ -6,6 +6,7 @@
  */
 #include "itauba/analysis.h"
 #include "internal.h"
+#include <prob_distribution.h>
 
 /* Construct N-FINDR/PPI extraction options. */
 ita_extract_options
@@ -390,7 +391,9 @@ ita_extract (const double *x, size_t n, size_t p, size_t k, ita_extract_method m
         status = extract_nfindr (fit->scores, n, d, options, &rng, result);
         selection_available = status == ITA_OK || status == ITA_CONVERGENCE;
         /* Volume is determinant divided by d!: report physical PCA-space simplex volume. */
-        result->report.objective += logscale - lgamma ((double)d + 1);
+        /* Use the portable foundation: some libm lgamma implementations write
+           shared signgam even when only the log-factorial magnitude is needed. */
+        result->report.objective += logscale - crpx_lgammafn ((double)d + 1, NULL);
       }
     }
     ita_pca_free (fit);

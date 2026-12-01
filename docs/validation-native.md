@@ -48,6 +48,15 @@ mutate their input sequences or option dictionaries. The latter exposed a
 sequence-conversion memory error during review; immutable tuple snapshots now
 protect traversal.
 
+The subsequent Windows link fix replaces the foundation's POSIX `lgamma_r`
+dependency with standard C gamma/recurrence/Stirling/reflection calculations
+and a locally computed sign. Itauba pins that fixed revision and uses the same
+routine for N-FINDR's log-factorial volume term. Foundation tests cover poles,
+subnormals and near-overflow log-gamma, with independent SciPy/mpmath checks.
+Unix CI also inspects undefined symbols to prevent reintroducing `lgamma_r`,
+`lgamma` or shared `signgam` into the portable core. Native Windows results
+still need the actual Windows CI run; Linux checks alone do not establish them.
+
 ## Repeating the Python checks
 
 ```sh
