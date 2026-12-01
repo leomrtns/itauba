@@ -33,7 +33,7 @@ ALLOCATION_SOURCES := $(wildcard tests/check_allocation*.c)
 ALLOCATION_CHECK := $(patsubst tests/%.c,$(BUILD)/%,$(ALLOCATION_SOURCES))
 endif
 OBJECTS := $(patsubst src/%.c,$(BUILD)/%.o,$(SOURCES))
-HEADERS := $(wildcard include/itauba/*.h) include/itauba.h src/internal.h
+HEADERS := $(wildcard include/itauba/*.h) include/itauba.h $(wildcard src/*.h)
 TESTS := $(patsubst tests/%.c,$(BUILD)/%,$(TEST_SOURCES))
 EXAMPLE_SOURCES := $(filter-out examples/text_matrix.c,$(wildcard examples/*.c))
 ifeq ($(WITH_BAYES),0)

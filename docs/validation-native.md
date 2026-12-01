@@ -1,5 +1,30 @@
 # Shared foundation and native Python validation
 
+## Header layout and wide-format migration
+
+Both repositories now separate public `include/<project>/` headers from private
+`src/` implementation storage. Itauba's split sources carry their owning module
+prefix. Generated header/source annotations and `docs/source-map.md` are checked
+by `tools/module_map.py`; `tools/format_c.py` reproduces the shared wide style.
+Public include names and C signatures remain unchanged.
+
+The migration passed 47 Curupixa and 51 Itauba CMake checks, 38 Python tests,
+and 172 standalone/combined C/C++ checks of Curupixa's 83 installed headers
+(including its generated configuration header). Curupixa's retained Autotools
+build was also exercised: one core-only and 45 full-library tests passed.
+The generated source archive contained all 167 maintained CMake source/header
+paths and built the core successfully. A lexical comparison covered 303 C and
+header files against the pre-migration revisions: executable/declaration tokens
+were unchanged, except one test's intentionally relocated source include.
+
+The formatter was checked for idempotence. Formatting and module navigation are
+developer tools, not runtime dependencies. Hand-written source builds must use
+the new paths; exported CMake targets, pkg-config and installed include paths
+continue to carry their dependencies. Native Windows/macOS results still depend
+on their actual CI runs.
+
+## Native-package implementation checks
+
 The foundation split moves the existing numerical kernels rather than changing
 the scientific models. Itauba's QR, thin SVD and SplitMix entry points delegate
 to Curupixa. A dual-API C consumer checks analytic regression, matching failures
