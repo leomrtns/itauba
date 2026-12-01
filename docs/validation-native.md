@@ -23,6 +23,13 @@ the new paths; exported CMake targets, pkg-config and installed include paths
 continue to carry their dependencies. Native Windows/macOS results still depend
 on their actual CI runs.
 
+The source-map checker serialises repository and include paths with forward
+slashes on every host. Native Windows backslashes previously caused the
+documentation check to fail despite passing numerical tests. A regression test
+exercises both Windows and POSIX path objects on every host; the Windows CI job
+also runs the actual source-map comparison. No annotation or generated table
+needs platform-specific regeneration.
+
 ## Native-package implementation checks
 
 The foundation split moves the existing numerical kernels rather than changing

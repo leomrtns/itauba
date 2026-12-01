@@ -129,6 +129,7 @@ check-modules: $(BUILD)/consumer-signal $(BUILD)/consumer-metrics $(BUILD)/consu
 check-docs:
 	python3 tests/check_api_docs.py
 	python3 tools/module_map.py
+	python3 tools/test_module_map_paths.py
 
 check-python: $(BUILD)/libitauba.so
 ifeq ($(WITH_BAYES),0)

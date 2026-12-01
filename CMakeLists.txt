@@ -45,7 +45,7 @@ else()
     set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
     FetchContent_Declare(curupixa
       GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
-      GIT_TAG c757f9a84044c3c4ff83f88721debca36bf83fee
+      GIT_TAG 4c6819be1af6b0463c21d93f4814199b24644eb3
       GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(curupixa)
   endif()
@@ -204,6 +204,8 @@ if(BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_api_docs.py")
     add_test(NAME module_source_map
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/module_map.py")
+    add_test(NAME module_map_portable_paths
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_module_map_paths.py")
   endif()
   include(CheckLanguage)
   check_language(CXX)
