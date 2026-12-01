@@ -36,3 +36,29 @@ Run the documented numerical tests, installed consumers and sanitizers before
 publishing changes. Do not convert an iteration limit to success, discard bad
 draws to make a summary pass, or describe source rearrangement as an algorithmic
 speed improvement. Record known limitations in the module guide and coverage.
+
+## Shared kernels and Python bindings
+
+Maintain general QR/SVD/random arithmetic in Curupixa's foundation, not in an
+Itauba fallback copy. Keep the adapters' enum translation explicit and run both
+projects' numerical tests when changing a shared kernel. Preserve the local RNG
+state contract and document any intentional sequence change.
+
+The CPython sources live in `python/itauba/`: `_native.c` owns conversion,
+read-only buffers and interpreter-local state; `_signal.c`, `_analysis.c` and
+`_models.c` adapt the existing C API. Each function needs an implementation
+comment and each public Python method needs a docstring explaining dimensions,
+options, returned ownership, failure retention and relevant scientific limits.
+Keep the three Python references aligned with those docstrings.
+
+Inputs must be copied before releasing the GIL. Snapshot mutable sequences
+before invoking arbitrary Python numerical conversions, retain capsule owners
+across GIL release, and clean up both C and Python objects on every failure.
+Do not introduce process-global Python objects or call Python without the GIL.
+
+Run `python -m unittest discover -s tests -p 'test_python*.py'` against an
+installed wheel, not only a build-tree extension. These tests include analytic
+posterior checks and storage/exception contracts. Also test the wheel's CMake
+prefix with an external C consumer, plus C-only builds, reduced Bayesian builds
+and shared-library installation. C destructors and `_into` variants remain C
+interfaces; Python exposes owned arrays and garbage-collected results.

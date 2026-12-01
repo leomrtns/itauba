@@ -7,7 +7,7 @@ Itauba's source and documentation are offered under the [MIT licence](../LICENSE
 | Repository and inspected revision | Use and licence assessment |
 | --- | --- |
 | [leomrtns/specimage](https://github.com/leomrtns/specimage), `2bac0e2a49d90874cd85f0031c2f96fde02798a0` | Supported `src/specimage/` functions, tests and migration documentation were read to establish current behaviour and independent comparison targets. No top-level `LICENSE`/`LICENCE` file or package licence declaration was found at this revision. No source is copied. Historical code is not used as a validated specification. |
-| [leomrtns/curupixa](https://github.com/leomrtns/curupixa), `4a21779d96b51cdfb73e41f9189d0ce41d599bd5` | MIT top-level licence, current SVD and regression interfaces, utility modules and licence-transition records were inspected. The compact `ita_` names, local state, two-space indentation, ownership/destruction conventions and public-header organisation follow representative current modules. No Curupixa implementation source is copied into Itauba. |
+| [leomrtns/curupixa](https://github.com/leomrtns/curupixa) | MIT foundation dependency. Originally inspected at `4a21779d96b51cdfb73e41f9189d0ce41d599bd5`; the exact build revision is pinned in `CMakeLists.txt`. The original Itauba QR, SVD and SplitMix samplers were consolidated there, with existing Curupixa entry points preserved. Itauba calls the shared implementation through adapters. Only `curupixa::core` is linked. |
 
 Curupixa's dense one-sided Jacobi SVD is suitable numerical infrastructure for small and moderate matrices. Itauba uses an independently written dense Jacobi implementation with a thin decomposition rather than introducing a required dependency on Curupixa's larger library. Pivoted Householder QR handles full-rank least squares. AsLS uses its band structure directly. An optional LAPACK backend could improve throughput and numerical coverage for larger problems; this release does not provide one. Normal equations are not the polynomial/EMSC least-squares solver.
 
@@ -15,9 +15,31 @@ No AGENTS.md files were present in either inspected reference checkout. Referenc
 
 ## Dependencies and development tools
 
-The compiled runtime requires a C99 implementation and its standard mathematical library. It includes no vendored numerical dependency and does not link BLAS, LAPACK or ATLAS. The optional Bayesian modules also use this same C runtime; omitting them does not require replacing any backend. The example text reader uses POSIX `getline`, outside the numerical library. GNU Make, CMake, a compiler/linker and binutils are build tools; their licences do not relicense the source they compile. The Make shared build uses ELF linker options. CMake provides platform-specific library targets, installation and optional POSIX examples; Linux full and Bayesian-disabled configurations are tested in the cloud. Other platform CI results must be checked separately.
+The compiled runtime links Curupixa's portable foundation and the standard
+mathematical library; it does not link BLAS, LAPACK or ATLAS. Itauba's public
+headers remain C99-compatible; building the Curupixa foundation requires a C17
+compiler. The optional Bayesian modules use the same backend. Omitting them
+does not require replacing any numerical implementation. The example text
+reader uses POSIX `getline`, outside the numerical library. GNU Make, CMake, a
+compiler/linker and binutils are build tools; their licences do not relicense
+the source they compile. The Make shared build uses ELF linker options. CMake
+provides platform-specific targets and installation; Linux configurations are
+tested in the cloud. Other platform CI results must be checked separately.
 
-Optional independent test tooling uses NumPy (BSD-3-Clause) and SciPy (BSD-3-Clause, with separately recorded bundled component notices). These tools are neither linked into nor distributed with Itauba. Their installed distributions retain their own licence files. Python's standard-library `ctypes` is sufficient for the runnable binding example. GitHub Actions used in CI retain their own repository terms; they do not become library source dependencies.
+The native Python binding is an original MIT implementation of the CPython C
+API. The GPL-licensed genefam-dist `native-tree-api` branch was inspected as a
+packaging/interface example; its implementation was not copied. CPython retains
+its PSF licence. scikit-build-core, CMake and the Python packaging tools are
+build dependencies, not numerical runtime libraries, and retain their own
+licences.
+
+Optional independent test tooling uses NumPy (BSD-3-Clause) and SciPy
+(BSD-3-Clause, with separately recorded bundled component notices). These tools
+are not linked into Itauba. Their installed distributions retain their own
+licence files. NumPy is not required to import or use the Python package.
+GitHub Actions used in CI retain their own repository terms; they do not become
+library source dependencies. Curupixa's installed licence/notices accompany
+the bundled foundation in Python distributions.
 
 The licence assessment concerns the inspected revisions and the dependencies actually used. MIT compatibility with a GPL program does not permit copying that program into an MIT-only source distribution. No GPL implementation was used to construct this runtime.
 

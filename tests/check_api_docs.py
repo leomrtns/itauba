@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PRIMARY = ("core", "signal", "analysis", "unmix", "kalman", "bayes", "uncertainty")
 PROTOTYPE = re.compile(r"(?m)^(?:ita_\w+|void|double|const char \*)\s*(ita_\w+)\s*\(([^;]+)\);")
-DEFINITION = re.compile(r"(?m)^(?:static )?(?:void|int|size_t|double|long double|ita_\w+|const (?:char|double) \*)\s*\n(\w+) \(")
+DEFINITION = re.compile(r"(?m)^(?:static )?(?:void|int|size_t|double|long double|ita_\w+|PyObject \*|Py_ssize_t|PyMODINIT_FUNC|const (?:char|double) \*)\s*\n(\w+) \(")
 
 
 def preceding(text, offset):
@@ -58,7 +58,9 @@ def main():
             public.add(name)
         index.append("")
     definitions = 0
-    for path in [*sorted((ROOT / "src").glob("*.c")), *sorted((ROOT / "examples").glob("*.c"))]:
+    for path in [*sorted((ROOT / "src").glob("*.c")),
+                 *sorted((ROOT / "examples").glob("*.c")),
+                 *sorted((ROOT / "python/itauba").glob("*.c"))]:
         text = path.read_text()
         if r"\file" not in text or r"\brief" not in text:
             errors.append(f"{path.name}: missing source introduction")

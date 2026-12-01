@@ -1,11 +1,13 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+# Resolve this file relative to itself so relocated wheels/prefixes remain usable.
+prefix=${pcfiledir}/../..
 exec_prefix=${prefix}
-libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+libdir=${prefix}/lib
+includedir=${prefix}/include
 
 Name: itauba
 Description: General signal correction and Bayesian unmixing in C
 Version: @PROJECT_VERSION@
+Requires.private: curupixa-core
 Libs: -L${libdir} -litauba
 Libs.private: @ITAUBA_PC_LIBM@
 Cflags: -I${includedir}

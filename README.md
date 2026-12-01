@@ -2,7 +2,16 @@
 
 Itauba is a C99 library for signal correction, low-rank analysis and Bayesian unmixing. Its inputs are ordinary vectors and dense observation-by-variable matrices. A row can be a time series, a spectrum or another measured signal; an image, spatial grid and persistent dataset object are never required.
 
-The numerical library depends only on C99 and standard mathematical functions (`libm` on Unix). BLAS, LAPACK, ATLAS and Python are not required. Bayesian samplers are optional. Python can call the shared library through `ctypes`, CFFI or an extension. The licence is [MIT](LICENSE).
+Itauba offers a C API and a native CPython package. Both use the same numerical
+implementation. Shared QR, SVD and explicit-state random primitives come from
+the MIT-licensed [Curupixa foundation](https://github.com/leomrtns/curupixa);
+Itauba does not link its phylogenetics or species-tree libraries. No BLAS,
+LAPACK or ATLAS installation is needed. Bayesian samplers are optional. The
+licence is [MIT](LICENSE).
+
+The default build includes Python; a C-only build needs no Python development
+installation. See [Python usage and ownership](docs/python.md) and
+[the dependency split](docs/architecture.md#shared-foundation).
 
 ## Choose the header for your task
 
@@ -29,9 +38,59 @@ need to choose among them. See [module choices](docs/architecture.md), the
 [complete function index](docs/api-index.md), [call contracts](docs/api.md) and
 [cost/reuse guidance](docs/performance.md).
 
+The native package has its own [Python API guide](docs/python.md),
+[build and ownership validation](docs/validation-native.md), and a
+[standalone Python example](examples/python_native.py).
+
 ## Build and install
 
-On Linux, install a C99 compiler, GNU Make and binutils, then run:
+The default build provides the C library and a native CPython package. It needs
+a C17 compiler, CMake 3.18 or later, and Python 3.10 or later with development
+headers. Numerical work uses Curupixa's portable core, without its tree or
+species libraries. CMake uses an installed core when available, otherwise fetches
+the pinned revision automatically. There is no NumPy, SciPy, BLAS or LAPACK
+runtime requirement.
+Itauba's public C headers remain usable by C99 and C++ callers; Curupixa's
+implementation sets the build's compiler requirement.
+
+For Python installation into the active environment:
+
+```sh
+python -m pip install .
+```
+
+This builds an extension and installs the C headers, static libraries and build
+metadata inside the Python package. `itauba.get_include()` and
+`itauba.get_cmake_prefix()` locate them for C consumers. Source builds need Git
+and network access for the dependency fallback; an existing Curupixa checkout
+can be supplied with `-Ccmake.define.CURUPIXA_SOURCE_DIR=/path/to/curupixa`.
+Installed wheels need neither a compiler nor a separately installed Curupixa.
+Wheels always use static native dependencies; `BUILD_SHARED_LIBS=ON` is supported
+by normal CMake prefix builds rather than wheel builds.
+
+For a normal prefix installation, or a C-only build:
+
+```sh
+cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cmake --parallel 2
+ctest --test-dir build/cmake --output-on-failure
+cmake --install build/cmake --prefix /path/to/prefix
+
+# This configuration requires no Python development files or interpreter.
+cmake -S . -B build/c-only -DITAUBA_BUILD_PYTHON=OFF -DBUILD_TESTING=OFF
+cmake --build build/c-only --parallel 2
+```
+
+Use `-DCURUPIXA_SOURCE_DIR=/path/to/curupixa` for an offline coordinated source
+build. The specified checkout is read, not updated. An installed core can instead
+be discovered through `CMAKE_PREFIX_PATH`. Add `-DBUILD_SHARED_LIBS=ON` for shared
+libraries; static is the default. POSIX text examples default off on Windows and
+can be disabled elsewhere with `-DITAUBA_BUILD_EXAMPLES=OFF`. CMake consumers use
+`find_package(itauba CONFIG REQUIRED)` and link `itauba::itauba`; the exported
+target supplies the required Curupixa core dependency.
+
+The GNU Make frontend is intended for Unix systems with an ELF linker. It uses
+CMake to prepare the same Curupixa core and, by default, the Python extension:
 
 ```sh
 make -j2
@@ -40,11 +99,13 @@ make check-install
 make sanitize
 ```
 
+Use `make WITH_PYTHON=0` for a C-only build, and pass
+`CURUPIXA_SOURCE_DIR=/path/to/curupixa` for an offline dependency checkout.
 `build/libitauba.a` and `build/libitauba.so` are the static and shared libraries.
 `make check-install` builds external C/C++ consumers against a local installation.
 `make check` also checks headers, compatibility includes and minimal static
 dependencies. The sanitizer target uses a separate build directory. C++ is
-needed only for C++ consumer checks. Python is optional for `make check-docs`;
+needed only for C++ consumer checks. Python is used for `make check-docs`;
 the independent numerical reference checks additionally use NumPy and SciPy:
 
 ```sh
@@ -59,16 +120,11 @@ make install PREFIX=/path/to/prefix
 PKG_CONFIG_PATH=/path/to/prefix/lib/pkgconfig pkg-config --cflags --libs itauba
 ```
 
-`DESTDIR` is supported for staged installations. The shared-library loader must be able to find the installed `libitauba.so`; use your platform's normal loader configuration or an executable's run path. The short Makefile targets Unix systems with GNU-compatible tools and an ELF linker. For portable static/shared builds, installation and an exported CMake package:
-
-```sh
-cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cmake --parallel 2
-ctest --test-dir build/cmake --output-on-failure
-cmake --install build/cmake --prefix /path/to/prefix
-```
-
-CMake 3.18 or later is an optional build tool, not a runtime dependency. Add `-DBUILD_SHARED_LIBS=ON` for a shared library or `-DBUILD_TESTING=OFF` to build without tests. POSIX text examples default off on Windows and can be disabled elsewhere with `-DITAUBA_BUILD_EXAMPLES=OFF`. The numerical library uses standard C99; Linux is verified in the cloud, while other platform results depend on their native toolchain/CI. Installed CMake consumers use `find_package(itauba CONFIG REQUIRED)` and `target_link_libraries(my_program PRIVATE itauba::itauba)`.
+`DESTDIR` is supported for staged installations. A C executable using shared
+libraries still needs the platform's usual loader configuration or a run path.
+Python wheels use static native dependencies and need no loader configuration.
+Linux builds are verified in the cloud; Windows and macOS builds are exercised
+by CI and should be assessed using their actual results.
 
 To omit the Bayesian sampler implementations, use `make BUILD=build/deterministic WITH_BAYES=0`, or configure CMake with `-DITAUBA_WITH_BAYES=OFF`. Deterministic corrections, factorisation, Kalman operations and generic draw propagation remain available. [The module guide](docs/architecture.md) describes include dependencies, static linking and the checks selected by each build.
 
@@ -93,7 +149,7 @@ int main(void)
 For a source file named `example.c`:
 
 ```sh
-cc -std=c99 -Iinclude example.c build/libitauba.a -lm -o example
+cc -std=c99 -Iinclude example.c build/libitauba.a build/foundation-installed/lib/libcurupixa_core.a -lm -o example
 python3 examples/python_api.py build/libitauba.so
 ```
 

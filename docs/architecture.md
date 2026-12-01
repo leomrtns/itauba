@@ -58,7 +58,8 @@ the smaller public header set:
 
 | Implementation files | Responsibility |
 | --- | --- |
-| `core.c`, `linalg.c`, `svd.c`, `random.c` | Storage/validation/quantiles, QR, SVD, distributions; independently linkable |
+| `core.c` | Itauba storage, validation and quantiles |
+| `foundation.c`, `linalg.c`, `svd.c`, `random.c` | Small status/QR/SVD/random adapters to Curupixa's shared foundation |
 | `signal.c`, `baseline.c`, `background.c`, `smoothing.c` | Row transforms, baseline methods, background decompositions, LOWESS/splines |
 | `analysis.c`, `metrics.c`, `timeseries.c` | PCA, vector/integration summaries, ordered-row summaries |
 | `selection.c`, `extraction.c` | N-FINDR/ATGP/PPI and VCA/FIPPI |
@@ -76,7 +77,8 @@ subset of sources, retain `src/internal.h` privately and include the public
 directory. For example, a draw-summary-only executable can compile `core.c`
 and `uncertainty.c`; a band-integral executable can compile `core.c` and
 `metrics.c`. Normalisation/interpolation share `signal.c` with SG and therefore
-also require `linalg.c`, but not `svd.c` or any sampler. This is a real source
+also require `linalg.c`, `foundation.c` and the Curupixa QR kernel, but not
+`svd.c` or any sampler. This is a real source
 dependency, not something an additional include can resolve.
 
 Shared libraries contain all selected objects. To exclude Bayesian sampler
@@ -96,11 +98,44 @@ a full build. Make tracks the selection and replaces the archive to avoid stale
 members. No deterministic method calls a Bayesian sampler. Kalman inference
 and generic draw propagation remain available in the basic build.
 
+## Shared foundation
+
+```text
+Python itauba package
+        |
+native CPython extension
+        |
+Itauba C API ------> curupixa::core
+
+Curupixa phylogenetics ------> curupixa::core
+```
+
+Curupixa owns the shared array-based QR and SVD kernels, explicit random streams
+and distribution samplers. Itauba retains the analysis-level operations: PCA,
+correction, extraction, constrained unmixing, Kalman models and Bayesian signal
+models. Existing `ita_` functions are adapters, not second implementations of
+those kernels. Controls, reports and errors are translated explicitly rather
+than relying on enum values or casting unrelated structures.
+
+The public Itauba headers keep their existing C99 types and require no Curupixa
+header in downstream source. Its CMake target carries the foundation dependency
+for linking. An application calling tree algorithms must additionally link the
+relevant Curupixa target; linking Itauba never implies a tree API.
+
+Logging and recoverable errors retain their previous behaviour. Numerical
+failures return statuses to C callers and exceptions to Python callers. No
+logger context or terminal output is introduced into Itauba's numerical API.
+Its `ita_rng` remains an explicit SplitMix64 state with the same seeded sequence;
+the state transition and samplers are now maintained in Curupixa. Curupixa's
+existing xoshiro streams remain distinct and keep their own sequences.
+
 ## Cost, dependencies and portability
 
-The runtime uses standard C99 and mathematical functions only. There is no
-BLAS/LAPACK/ATLAS, Python or sparse-library requirement, no package discovery
-and no download during compilation. CMake links `libm` on Unix and the platform
+The C numerical runtime uses Curupixa's foundation and mathematical functions.
+There is no BLAS/LAPACK/ATLAS or sparse-library requirement. Python can be
+excluded explicitly. CMake first looks for an installed Curupixa package;
+otherwise it builds the pinned foundation source. Supply a local source
+directory for offline builds. CMake links `libm` on Unix and the platform
 C runtime elsewhere. Make is the Linux/ELF convenience build; CMake provides
 portable static/shared targets, installation and `itauba::itauba` exports.
 With `BUILD_TESTING=OFF`, no C++ compiler is needed. POSIX text examples default

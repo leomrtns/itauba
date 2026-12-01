@@ -85,7 +85,12 @@ diagnostic qualifications are in [uncertainty.md](uncertainty.md).
 
 ## Python boundary
 
+`python3 examples/python_native.py` uses the native `itauba` package for a
+self-contained correction → ATGP → NNLS workflow and supplied-draw uncertainty
+propagation. Install the package first. It needs no NumPy or file input. See
+[the Python guide](python.md) for owned arrays, options and recoverable errors.
+
 `python3 examples/python_api.py build/libitauba.so` demonstrates standard-library
 `ctypes` declarations, explicit pointer ownership and copying before destruction.
-NumPy is optional for a larger binding. Keeping a Python view after freeing the
+It remains a raw ABI example. Keeping a Python view after freeing the
 C result is invalid. The same rule applies to C pointers into retained results.

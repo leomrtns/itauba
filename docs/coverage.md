@@ -38,6 +38,14 @@ This comparison uses the supported package under `src/specimage/` at revision `2
 
 ## Features left for later work
 
-The supported VCA, iterative FIPPI, LOWESS and spline methods are specified in their module guides and tested independently; the archived implementations are not used. Possible additions include a LAPACK backend, reusable decomposition workspaces, more general caller-owned transformation outputs, rank-normalised diagnostic variants, factor-alignment utilities and a packaged Python extension. The core remains independent of numerical packages, and Bayesian sampler modules can be omitted at build time.
+The supported VCA, iterative FIPPI, LOWESS and spline methods are specified in
+their module guides and tested independently; the archived implementations are
+not used. A [native Python package](python.md) now exposes the numerical API;
+Python ownership replaces C destructor calls, and allocating Python operations
+cover the numerical functionality of `_into` variants. Possible additions include
+a LAPACK backend, reusable decomposition workspaces, more general caller-owned
+transformation outputs, rank-normalised diagnostics and factor-alignment tools.
+The C core shares its numerical primitives with Curupixa, and Bayesian sampler
+modules can be omitted at build time.
 
 The original non-negative Gibbs model is unchanged. The extended model adds uncertain signed-Gaussian signals, acquisition hierarchy and Student-t errors under its own assumptions. Neither model implements closure, automatic relevance determination or discrete inclusion indicators. Kalman state dynamics are supplied explicitly and are not a non-negative temporal factor model. An exponential prior has no atom at zero; probabilities of scientifically negligible contribution should use a stated positive threshold. Unimplemented extensions require a model definition and additional validation, rather than an extra flag on the existing sampler.

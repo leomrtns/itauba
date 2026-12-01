@@ -243,6 +243,6 @@ a dependency.
   [doi:10.1016/0731-7085(91)80188-F](https://doi.org/10.1016/0731-7085(91)80188-F).
 - Tukey, J.W. (1977). *Exploratory Data Analysis*. Addison-Wesley. Median polish.
 
-The library has no third-party numerical source dependency. These citations
+The numerical primitives are shared with Curupixa's MIT foundation. These citations
 attribute mathematical methods and do not imply permission to copy unrelated
 software implementations.

@@ -1,0 +1,40 @@
+# Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "itauba"
+version = "0.1.0"
+description = "Native signal correction, matrix analysis and Bayesian unmixing"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Leonardo de Oliveira Martins"}]
+classifiers = [
+  "Programming Language :: C",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Repository = "https://github.com/leomrtns/itauba"
+
+[tool.scikit-build]
+cmake.version = ">=3.18"
+wheel.packages = ["python/itauba"]
+wheel.exclude = ["itauba/_*.c", "itauba/native.h"]
+# Install the public C API and its CMake/pkg-config metadata inside the package.
+# Python users need no loader configuration; C consumers can use this prefix.
+sdist.include = ["CMakeLists.txt", "cmake/**", "src/**", "include/**", "python/**", "docs/**", "tests/**", "examples/**", "LICENSE"]
+
+[tool.scikit-build.cmake.define]
+BUILD_TESTING = "OFF"
+BUILD_SHARED_LIBS = "OFF"
+ITAUBA_BUILD_PYTHON = "ON"
+ITAUBA_BUILD_EXAMPLES = "OFF"
+CMAKE_INSTALL_LIBDIR = "itauba/native/lib"
+CMAKE_INSTALL_INCLUDEDIR = "itauba/native/include"
+CMAKE_INSTALL_DATADIR = "itauba/native/share"
+CMAKE_INSTALL_DOCDIR = "itauba/native/share/doc/itauba"

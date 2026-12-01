@@ -3,8 +3,53 @@ cmake_minimum_required(VERSION 3.18)
 project(itauba VERSION 0.1.0 LANGUAGES C)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(itauba_top_level ON)
+else()
+  set(itauba_top_level OFF)
+endif()
+option(ITAUBA_INSTALL "Generate installation rules" ${itauba_top_level})
 option(BUILD_SHARED_LIBS "Build a shared rather than static library" OFF)
+if(SKBUILD AND BUILD_SHARED_LIBS)
+  message(FATAL_ERROR "Python wheels require static native dependencies; use BUILD_SHARED_LIBS=OFF or a normal CMake prefix build for shared libraries")
+endif()
 option(ITAUBA_WITH_BAYES "Build Bayesian sampling modules" ON)
+option(ITAUBA_BUILD_PYTHON "Build the native CPython package alongside the C library" ON)
+set(CURUPIXA_SOURCE_DIR "" CACHE PATH "Existing Curupixa checkout, for offline or coordinated development")
+
+# Only the portable numerical foundation is a dependency. An installed package
+# takes precedence; the pinned source fallback avoids a separate manual install.
+# The source override permits fully offline builds and never updates its checkout.
+if(TARGET curupixa::core)
+  # A parent project may already use full Curupixa. Reuse its core target
+  # without changing any of the parent's domain-layer build options.
+elseif(CURUPIXA_SOURCE_DIR)
+  set(CURUPIXA_BUILD_PHYLOGENETICS OFF CACHE BOOL "" FORCE)
+  set(CURUPIXA_BUILD_GENE_SPECIES OFF CACHE BOOL "" FORCE)
+  set(CURUPIXA_BUILD_INFERENCE OFF CACHE BOOL "" FORCE)
+  set(CURUPIXA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
+  add_subdirectory("${CURUPIXA_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/curupixa")
+else()
+  # A wheel must carry its foundation archive, headers and notices. Reusing an
+  # installed package would omit those files and could introduce a runtime DLL.
+  if(NOT SKBUILD)
+    find_package(curupixa 0.2 CONFIG QUIET COMPONENTS core)
+  endif()
+  if(NOT TARGET curupixa::core)
+    include(FetchContent)
+    set(CURUPIXA_BUILD_PHYLOGENETICS OFF CACHE BOOL "" FORCE)
+    set(CURUPIXA_BUILD_GENE_SPECIES OFF CACHE BOOL "" FORCE)
+    set(CURUPIXA_BUILD_INFERENCE OFF CACHE BOOL "" FORCE)
+    set(CURUPIXA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
+    FetchContent_Declare(curupixa
+      GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
+      GIT_TAG 107866d2030b8cd3ab70432add15f96b6ae8d263
+      GIT_SHALLOW FALSE)
+    FetchContent_MakeAvailable(curupixa)
+  endif()
+endif()
 if(WIN32)
   set(itauba_examples_default OFF)
 else()
@@ -22,14 +67,67 @@ add_library(itauba::itauba ALIAS itauba)
 target_compile_features(itauba PUBLIC c_std_99)
 set_target_properties(itauba PROPERTIES C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
   WINDOWS_EXPORT_ALL_SYMBOLS ON)
+if(APPLE)
+  set_property(TARGET itauba PROPERTY INSTALL_RPATH "@loader_path")
+elseif(UNIX)
+  set_property(TARGET itauba PROPERTY INSTALL_RPATH "$ORIGIN")
+endif()
 target_include_directories(itauba PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(itauba PUBLIC curupixa::core)
 if(UNIX)
   target_link_libraries(itauba PUBLIC m)
   set(ITAUBA_PC_LIBM "-lm")
 else()
   set(ITAUBA_PC_LIBM "")
+endif()
+
+# The extension uses the same public C API as any downstream application. Static
+# dependencies make wheels self-contained; system shared builds use relative
+# loader paths so installed Python does not require LD_LIBRARY_PATH changes.
+if(ITAUBA_BUILD_PYTHON)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
+  Python3_add_library(_native MODULE WITH_SOABI
+    python/itauba/_native.c python/itauba/_signal.c
+    python/itauba/_analysis.c python/itauba/_models.c)
+  target_include_directories(_native PRIVATE python/itauba)
+  target_link_libraries(_native PRIVATE itauba::itauba)
+  target_compile_definitions(_native PRIVATE ITAUBA_WITH_BAYES=$<BOOL:${ITAUBA_WITH_BAYES}>)
+  set_target_properties(_native PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba")
+  configure_file(python/itauba/__init__.py "${CMAKE_CURRENT_BINARY_DIR}/python/itauba/__init__.py" COPYONLY)
+  if(SKBUILD)
+    set(ITAUBA_PYTHON_INSTALL_DIR itauba)
+  else()
+    set(ITAUBA_PYTHON_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/itauba"
+      CACHE STRING "Python package directory, relative to the installation prefix")
+  endif()
+  file(RELATIVE_PATH itauba_python_lib_relative
+    "${CMAKE_INSTALL_PREFIX}/${ITAUBA_PYTHON_INSTALL_DIR}"
+    "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+  if(APPLE)
+    set_property(TARGET _native PROPERTY INSTALL_RPATH "@loader_path/${itauba_python_lib_relative}")
+  elseif(UNIX)
+    set_property(TARGET _native PROPERTY INSTALL_RPATH "$ORIGIN/${itauba_python_lib_relative}")
+  elseif(WIN32)
+    # Windows resolves extension DLL dependencies beside the extension itself.
+    foreach(native_dependency itauba curupixa::core)
+      get_target_property(native_dependency_type ${native_dependency} TYPE)
+      if(native_dependency_type STREQUAL "SHARED_LIBRARY")
+        if(ITAUBA_INSTALL)
+          install(FILES $<TARGET_FILE:${native_dependency}> DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
+        endif()
+      endif()
+    endforeach()
+  endif()
+  if(ITAUBA_INSTALL)
+    install(TARGETS _native LIBRARY DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}"
+      RUNTIME DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
+    install(FILES python/itauba/__init__.py DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
+  endif()
 endif()
 if(MSVC)
   target_compile_options(itauba PRIVATE /W4)
@@ -42,6 +140,13 @@ if(ITAUBA_SANITIZE)
   endif()
   target_compile_options(itauba PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(itauba PUBLIC -fsanitize=address,undefined)
+  get_target_property(itauba_core_target curupixa::core ALIASED_TARGET)
+  if(itauba_core_target)
+    # Instrument fetched/source foundation objects too. Installed archives are
+    # already built; they cannot be retroactively instrumented by this option.
+    target_compile_options(${itauba_core_target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(${itauba_core_target} PUBLIC -fsanitize=address,undefined)
+  endif()
 endif()
 
 if(ITAUBA_BUILD_EXAMPLES)
@@ -58,7 +163,9 @@ if(ITAUBA_BUILD_EXAMPLES)
     add_executable(itauba-${example_name} "${example_source}" examples/text_matrix.c)
     target_include_directories(itauba-${example_name} PRIVATE examples)
     target_link_libraries(itauba-${example_name} PRIVATE itauba::itauba)
-    install(TARGETS itauba-${example_name} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(ITAUBA_INSTALL)
+      install(TARGETS itauba-${example_name} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endif()
   endforeach()
 endif()
 
@@ -144,8 +251,17 @@ if(BUILD_TESTING)
       endforeach()
     endif()
   endif()
+  if(ITAUBA_BUILD_PYTHON AND NOT WIN32)
+    find_program(ITAUBA_NM nm)
+    if(ITAUBA_NM)
+      add_test(NAME python_has_no_tree_symbols COMMAND ${CMAKE_COMMAND}
+        -DNM=${ITAUBA_NM} -DCONSUMER=$<TARGET_FILE:_native> -DPYTHON_EXTENSION=ON
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_minimal_symbols.cmake")
+    endif()
+  endif()
 endif()
 
+if(ITAUBA_INSTALL)
 install(TARGETS itauba EXPORT itaubaTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -164,3 +280,4 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/itaubaConfig.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/itauba)
 configure_file(cmake/itauba.pc.in "${CMAKE_CURRENT_BINARY_DIR}/itauba.pc" @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/itauba.pc" DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+endif()

@@ -70,7 +70,12 @@ All fixed reference signals are retained in every `S` draw at their exact suppli
 
 [`examples/python_api.py`](../examples/python_api.py) is a runnable standard-library `ctypes` example. Declare `argtypes` and `restype` for every used symbol. NumPy inputs should be finite, C-contiguous arrays of dtype `float64`, with their owner kept alive until the call returns. Use `np.ctypeslib.as_array` to view a C result, then `.copy()` before its destructor runs. A view into freed C memory is invalid. Python's allocator must never free Itauba's buffers.
 
-For a larger binding, CFFI or an extension module can wrap destruction in Python context managers and expose structured reports. No Python extension or wheel is distributed in this release; the ABI is the public C interface and may evolve before a stable version.
+The supported Python package now calls the C API through a native CPython
+extension. It owns result storage and exposes the buffer protocol, so NumPy is
+optional. Prefer that interface for new Python programs; the `ctypes` example
+remains a useful illustration of the raw ABI. See [Python contracts](python.md)
+for shapes, copying, exceptions and installation. The ABI may evolve before a
+stable version.
 
 ## Propagating uncertainty through a calculation
 
