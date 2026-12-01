@@ -52,6 +52,14 @@ ita_svd (const double *a, size_t m, size_t n, double *u, double *s, double *vt,
     scale = fmax (scale, fabs (a[i]));
   for (size_t i = 0; i < m * n; ++i)
     b[i] = scale ? a[i] / scale : 0;
+  /* Rank-deficient rotations leave round-off-sized columns. Their normalised
+     correlations can remain large (or stall at subnormal precision) although
+     their contribution is below input precision. Deflate them relative to the
+     scaled input energy, independently of the caller's convergence tolerance. */
+  long double energy = 0;
+  for (size_t i = 0; i < m * n; ++i)
+    energy += (long double)b[i] * b[i];
+  long double null_energy = 16 * (long double)DBL_EPSILON * DBL_EPSILON * energy;
   for (size_t i = 0; i < n; ++i)
     v[i * n + i] = 1;
   ita_status status = ITA_CONVERGENCE;
@@ -66,6 +74,16 @@ ita_svd (const double *a, size_t m, size_t n, double *u, double *s, double *vt,
           alpha += (long double)b[i * n + p] * b[i * n + p];
           beta += (long double)b[i * n + q] * b[i * n + q];
           gamma += (long double)b[i * n + p] * b[i * n + q];
+        }
+        if (alpha <= null_energy) {
+          for (size_t i = 0; i < m; ++i)
+            b[i * n + p] = 0;
+          alpha = 0;
+        }
+        if (beta <= null_energy) {
+          for (size_t i = 0; i < m; ++i)
+            b[i * n + q] = 0;
+          beta = 0;
         }
         if (!alpha || !beta)
           continue;

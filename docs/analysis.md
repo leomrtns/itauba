@@ -35,6 +35,11 @@ automatically physical sources.
 
 The internal backend is a scaled, one-sided Jacobi SVD with a finite sweep
 limit. It operates on the transpose for wide matrices. Its convergence report
+excludes deflated working columns whose norm is at most
+`4*DBL_EPSILON*||scaled_input||_F`. These numerically unresolved directions are
+returned with zero singular values; this relative floor prevents rank-deficient
+round-off columns from exhausting sweeps and does not discard uniformly small
+signals. Apart from those deflated columns, the report
 measures the largest absolute normalised correlation between working columns
 in the last sweep; this is dimensionless, and is neither reconstruction RSS
 nor an explained-variance criterion. `control.rel_tol` and `control.abs_tol`
