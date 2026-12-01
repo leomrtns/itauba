@@ -1,5 +1,14 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins
  * SPDX-License-Identifier: MIT */
+/*! \file kalman.h
+    \brief Infer signed Gaussian states over ordered observation rows.
+
+    Include this header alone for filtering, RTS smoothing and posterior paths;
+    core.h supplies storage/status/RNG types. Rows are time steps and columns
+    simultaneous measured variables. The caller specifies transition/observation
+    matrices and noise; no Gibbs or unmixing header is needed. Outputs are
+    independent and use the named destructors. See docs/kalman.md.
+ */
 #ifndef ITAUBA_KALMAN_H
 #define ITAUBA_KALMAN_H
 #include "core.h"
@@ -7,22 +16,34 @@
 extern "C" {
 #endif
 
+/*! Borrowed linear Gaussian model: z[0]~N(m0,P0), z[t]=F[t-1]z[t-1]+noise(Q),
+    y[t]=H[t]z[t]+noise(R). All blocks are finite and row-major. Initial P0 and
+    process Q may be positive semidefinite; measurement R must be positive definite.
+    A stride is in doubles: zero reuses one block, otherwise it must be at least
+    the block's entry count. F/Q have steps-1 blocks; H/R have steps blocks.
+    Missing measurements are selected by the filter's explicit mask, not by
+    NaNs in model matrices. The model and arrays need live only during filtering. */
 typedef struct {
-  size_t states;
-  const double *transition, *observation;
-  const double *process_covariance, *measurement_covariance;
-  const double *initial_mean, *initial_covariance;
-  size_t transition_stride, observation_stride;
-  size_t process_stride, measurement_stride;
+  size_t states;                    /**< Positive latent dimension d. */
+  const double *transition;         /**< F: d*d; may be NULL if steps=1. */
+  const double *observation;        /**< H: variables*d, including any reference-signal basis. */
+  const double *process_covariance; /**< Q: d*d; may be NULL if steps=1. */
+  const double *measurement_covariance; /**< R: variables*variables. */
+  const double *initial_mean;           /**< m0: d entries before the first observation. */
+  const double *initial_covariance;     /**< P0: d*d entries before the first observation. */
+  size_t transition_stride, observation_stride; /**< F/H block strides in doubles. */
+  size_t process_stride, measurement_stride;    /**< Q/R block strides in doubles. */
 } ita_kalman_model;
 
 typedef struct {
   size_t steps, variables, states;
-  double *predicted_mean, *predicted_covariance;
-  double *filtered_mean, *filtered_covariance;
-  double *innovation, *innovation_covariance;
-  size_t *observed_count;
-  double log_likelihood;
+  double *predicted_mean,
+      *predicted_covariance; /**< steps*states and steps*states*states, before y[t]. */
+  double *filtered_mean, *filtered_covariance; /**< Same shapes, conditioned through y[t]. */
+  double *innovation;                          /**< steps*variables, missing coordinates are NaN. */
+  double *innovation_covariance; /**< steps*variables*variables, missing pairs are NaN. */
+  size_t *observed_count;        /**< steps retained measurement counts. */
+  double log_likelihood;         /**< Sum of observed-coordinate Gaussian log densities. */
   /* Owned (steps-1)*states*states copy, used by smoothing and sampling. */
   double *transition;
   double *process_covariance;
@@ -30,41 +51,48 @@ typedef struct {
 
 typedef struct {
   size_t steps, states;
-  double *mean, *covariance;
+  double *mean, *covariance; /**< Owned steps*states and steps*states*states posterior marginals. */
 } ita_kalman_smooth_result;
 
-/* Linear Gaussian state model: z0~N(initial_mean,initial_covariance),
-   z_t=F_(t-1) z_(t-1)+noise(Q_(t-1)), y_t=H_t z_t+noise(R_t).
-   All matrices are row-major. Observations y are steps*variables; mean arrays
-   are steps*states, covariance arrays steps*states*states. F/Q are states²,
-   H variables*states, R variables². Strides are measured in doubles: 0 means
-   constant; otherwise stride>=one matrix's element count. F/Q need steps-1
-   blocks and may be NULL when steps=1. H/R need steps blocks.
-   observed is an optional uint8-compatible mask, steps*variables, entries 0/1.
-   Unobserved y entries are ignored and may be NaN. NULL means fully observed.
-   Q and initial covariance may be positive semidefinite; R must be positive
-   definite. All model arrays are read-only and outputs own independent copies.
-   Missing innovation entries and covariance pairs are NaN. NULL-safe destroy.
-   Failures leave *out=NULL. This is Gaussian signed inference, without closure
-   or non-negative constraints. Known matrices/hyperparameters are not inferred. */
-ita_status ita_kalman_filter(const double *y, size_t steps, size_t variables,
-                             const unsigned char *observed,
-                             const ita_kalman_model *model, ita_kalman_result **out);
-void ita_kalman_result_free(ita_kalman_result *result);
+/*! \brief Filter ordered multivariate observations with a supplied Gaussian state model.
+    y is steps*variables; observed is NULL or an equally sized byte mask (0/1), with missing y
+   ignored. model supplies dimensions, matrices, strides and initial distribution as described
+   above. out owns predicted/filtered moments, innovations, transitions and log likelihood. All
+   failures leave NULL; release with ita_kalman_result_free. No model parameters are estimated.
+ */
+ita_status ita_kalman_filter (const double *y, size_t steps, size_t variables,
+                              const unsigned char *observed, const ita_kalman_model *model,
+                              ita_kalman_result **out);
 
-/* Rauch-Tung-Striebel posterior marginal means/covariances given all rows.
-   Singular predicted covariance is handled by a symmetric PSD pseudoinverse.
-   The filter result need not retain the model or original observation arrays. */
-ita_status ita_kalman_smooth(const ita_kalman_result *filter,
-                             ita_kalman_smooth_result **out);
-void ita_kalman_smooth_result_free(ita_kalman_smooth_result *result);
+/*! \brief Destroy a retained Kalman filter result.
+    result may be NULL. Frees every moment, innovation, count and copied-model array.
+   Smoothers/draws must have completed before destruction; they retain no view into a destroyed
+   filter.
+ */
+void ita_kalman_result_free (ita_kalman_result *result);
 
-/* Forward-filter backward-sampling of complete correlated posterior paths.
-   Each returned matrix row contains one flattened time-major steps*states draw.
-   Local rng is advanced; reset its seed to reproduce paths. draws>=1.
-   Draws condition on supplied fixed model matrices, not their uncertainty. */
-ita_status ita_kalman_sample(const ita_kalman_result *filter, size_t draws,
-                             ita_rng *rng, ita_matrix **out);
+/*! \brief Calculate RTS posterior marginal moments given all observations.
+    filter is a valid unmodified ita_kalman_filter result. out owns steps*states means and
+   steps*states*states covariances. No observation/model arrays need to remain alive.
+   Numerical/allocation/invalid errors leave NULL; release with ita_kalman_smooth_result_free.
+   Marginals alone do not specify independent trajectory draws.
+ */
+ita_status ita_kalman_smooth (const ita_kalman_result *filter, ita_kalman_smooth_result **out);
+
+/*! \brief Destroy all RTS posterior marginal arrays.
+    result may be NULL. It is independent of its original filter and can be destroyed before or
+   after that filter.
+ */
+void ita_kalman_smooth_result_free (ita_kalman_smooth_result *result);
+
+/*! \brief Sample complete correlated state trajectories by FFBS.
+    filter is a valid unmodified filter result; draws>=1 and rng is required seeded writable state.
+   out owns draws*(steps*states), one flattened time-major path per row. The RNG advances, including
+   on partial numerical failure. Errors leave NULL; release with ita_matrix_free. Draws condition on
+   supplied model parameters.
+ */
+ita_status ita_kalman_sample (const ita_kalman_result *filter, size_t draws, ita_rng *rng,
+                              ita_matrix **out);
 
 #ifdef __cplusplus
 }

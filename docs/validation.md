@@ -1,5 +1,24 @@
 # Numerical validation
 
+## Interface and source organisation checks
+
+The documentation check covers all 75 public function contracts, their named
+parameters, file introductions and adjacent implementation comments. It also
+checks that the generated [API index](api-index.md) is current. This guards
+coverage; mathematical correctness and readable explanations still require
+review against the source.
+
+Every public header, including compatibility wrappers, compiles alone in C and
+C++. Compatibility consumers include parent/wrapper headers in both orders.
+Small signal, metrics and generic draw-summary executables link against the
+full archive; symbol inspection rejects unrelated PCA, extraction, SVD, random,
+Kalman and Bayesian symbols. Separate direct-source consumers demonstrate that
+metrics and draw summaries can compile with `core.c` and their own object alone.
+These are module-boundary tests, not a claim that all methods have equal cost
+or that `_into` functions are allocation-free. See [performance.md](performance.md).
+
+## Numerical and memory checks
+
 The C test programs exercise the numerical API, allocation and destruction,
 invalid arguments, stopping controls and representative scientific cases.
 `make check` runs them against the current build. The optional independent

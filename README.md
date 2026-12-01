@@ -2,7 +2,32 @@
 
 Itauba is a C99 library for signal correction, low-rank analysis and Bayesian unmixing. Its inputs are ordinary vectors and dense observation-by-variable matrices. A row can be a time series, a spectrum or another measured signal; an image, spatial grid and persistent dataset object are never required.
 
-The numerical library depends only on the C standard library and its mathematical functions (`libm` on Unix). BLAS, LAPACK, ATLAS and Python are not required. It provides static and shared libraries, independent C++ compatible module headers and small command-line examples. Bayesian samplers are optional modules. Python can call the same shared library through `ctypes`, CFFI or a compiled extension. The licence is [MIT](LICENSE).
+The numerical library depends only on C99 and standard mathematical functions (`libm` on Unix). BLAS, LAPACK, ATLAS and Python are not required. Bayesian samplers are optional. Python can call the shared library through `ctypes`, CFFI or an extension. The licence is [MIT](LICENSE).
+
+## Choose the header for your task
+
+One task needs one header; its common types are already included. Use several
+headers only when your program calls several domains, or `<itauba.h>` when you
+want every declaration. None of these includes executes or links a sampler.
+
+| What your code does | Include |
+| --- | --- |
+| Matrix storage, QR least squares or local RNG | `<itauba/core.h>` |
+| Correct or smooth each row signal, including LOWESS/splines | `<itauba/signal.h>` |
+| Integrate/compare signals, PCA, select components, summarise ordered rows | `<itauba/analysis.h>` |
+| Fit references or run deterministic MCR | `<itauba/unmix.h>` |
+| Filter/smooth states over ordered observation rows | `<itauba/kalman.h>` |
+| Sample factor, baseline or uncertain-reference posteriors | `<itauba/bayes.h>` |
+| Summarise or propagate supplied draws | `<itauba/uncertainty.h>` |
+
+For example, baseline correction alone uses `signal.h`; a correction → component
+selection → fitting pipeline uses `signal.h`, `analysis.h` and `unmix.h`.
+[`examples/workflow.c`](examples/workflow.c) shows that complete array-based
+workflow, ownership and cleanup without Bayesian code or file parsing.
+The old extension headers remain compatibility wrappers; new code does not
+need to choose among them. See [module choices](docs/architecture.md), the
+[complete function index](docs/api-index.md), [call contracts](docs/api.md) and
+[cost/reuse guidance](docs/performance.md).
 
 ## Build and install
 
@@ -15,7 +40,12 @@ make check-install
 make sanitize
 ```
 
-`build/libitauba.a` and `build/libitauba.so` are the static and shared libraries. `make check-install` installs into `build/installed`, then compiles and runs separate C and C++ consumers against the installed headers and shared library. `make check` also checks individual public headers and verifies that a statically linked signal-only consumer pulls no Bayesian symbols. The sanitiser target uses AddressSanitizer and UndefinedBehaviourSanitizer in a separate build directory. A C++ compiler is needed only for the C++ consumer checks. The numerical tests use C; the independent reference checks additionally require Python, NumPy and SciPy:
+`build/libitauba.a` and `build/libitauba.so` are the static and shared libraries.
+`make check-install` builds external C/C++ consumers against a local installation.
+`make check` also checks headers, compatibility includes and minimal static
+dependencies. The sanitizer target uses a separate build directory. C++ is
+needed only for C++ consumer checks. Python is optional for `make check-docs`;
+the independent numerical reference checks additionally use NumPy and SciPy:
 
 ```sh
 python3 -m pip install numpy scipy
@@ -69,11 +99,25 @@ python3 examples/python_api.py build/libitauba.so
 
 Each function documents its dimensions, constraints and output ownership in [the public headers](include/itauba.h). Include an individual module header for a narrow interface, or `<itauba.h>` for all declarations. No include starts or requires Bayesian inference. The [API guide](docs/api.md) explains matrix layout, failure handling, borrowed input storage and posterior draw layout. Functions with an `_into` suffix accept caller-owned output arrays where supported.
 
+Headers have a task introduction and an adjacent contract for every public
+function. C implementations also explain the algorithmic steps and private
+helper roles. `_into` avoids allocating the returned object; it does not promise
+that internal solver work is allocation-free.
+
 ## Standalone examples
 
-The example programs read finite rectangular whitespace-delimited text matrices. There is no header, coordinate column, comment syntax or missing-value marker. Blank lines are ignored. Rows are observations and columns are variables. Outputs use 17 significant digits; the numerical library itself performs no file I/O.
+The file-based examples read finite rectangular whitespace-delimited matrices:
+no header, coordinate column, comments or missing-value markers. Blank lines are
+ignored; outputs use 17 significant digits. Baseline/MCR rows are observations
+with ordered channels, whereas Kalman rows are time steps with simultaneous
+variables. The numerical library performs no file I/O. The two self-contained
+examples below embed small arrays. [The examples guide](docs/examples.md)
+explains every program, its headers and output meaning.
 
 ```sh
+# No input files: inspect the three-domain calling/ownership sequence.
+build/itauba-workflow
+
 # AsLS uses channel indices for its second-difference penalty.
 build/itauba-baseline examples/matrix.txt build/corrected.txt build/baseline.txt 100000 0.01
 
@@ -109,6 +153,8 @@ The dense backend targets small to moderate matrices. Allocation, memory layout,
 - [Generic uncertainty propagation](docs/uncertainty.md)
 - [Uncertain references, acquisition hierarchy and robust errors](docs/bayesian-extensions.md)
 - [Independent validation and its limits](docs/validation.md)
+- [All public functions](docs/api-index.md)
+- [Maintaining comments and module boundaries](docs/development.md)
 - [Specimage coverage and future work](docs/coverage.md)
 - [References, licences and implementation provenance](docs/provenance.md)
 

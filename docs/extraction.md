@@ -1,6 +1,7 @@
 # Vertex component analysis and iterative purity extraction
 
-`include/itauba/extraction.h` adds two matrix-general extractors to those in
+`include/itauba/analysis.h` declares all five matrix-general extractors. This
+guide describes VCA and iterative FIPPI alongside the methods covered in
 [analysis.md](analysis.md). Inputs are ordinary row-major `n*p` arrays with
 observations in rows. Selected signals are independently owned copies of
 original observed rows, with zero-based observation indices. They can therefore

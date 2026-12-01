@@ -1,6 +1,12 @@
 # C API, storage and failures
 
-Include `<itauba.h>` for all declarations, or an individual module header for the interface you need. Basic corrections use `<itauba/signal.h>`, smoothing uses `<itauba/smoothing.h>`, matrix analysis uses `<itauba/analysis.h>`, additional extraction methods use `<itauba/extraction.h>`, unmixing uses `<itauba/unmix.h>` and state estimation uses `<itauba/kalman.h>`. Generic uncertainty propagation is in `<itauba/uncertainty.h>`. Optional posterior sampling interfaces are in `<itauba/bayes.h>`, `<itauba/bayes_smoothing.h>` and `<itauba/bayes_extended.h>`.
+Choose one of the seven [task headers](architecture.md). `signal.h` includes
+all deterministic row correction and smoothing; `analysis.h` includes every
+observed-component selector; `bayes.h` includes all three posterior models.
+The older method-specific headers are compatibility wrappers. Include multiple
+task headers when you actually call multiple domains, or `<itauba.h>` for all
+declarations. [The function index](api-index.md) links every public function to
+its adjacent header contract, including defaults and destruction functions.
 
 Every public header compiles independently and contains C++ linkage guards. Deterministic headers do not include Bayesian headers. Including the umbrella supplies declarations and creates no execution or link requirement for an unused sampler. [The architecture guide](architecture.md) gives the dependency order and shows how to build without Bayesian modules. The library does not start threads, alter a process-wide random generator or retain process-global mutable analysis state. Different calls can run concurrently when callers provide independent mutable outputs and random states.
 
@@ -27,6 +33,11 @@ Allocation-returning calls initialise their result pointer to `NULL` before vali
 `ita_status` distinguishes invalid arguments, allocation failure, size overflow, rank deficiency, numerical failure, non-convergence and an unacceptable objective increase. `ita_status_string` gives a static human-readable description. Status is returned to the caller; numerical routines do not print an error or terminate the process.
 
 `ita_control` contains a finite `max_iter`, an optional absolute threshold `abs_tol`, and an optional relative threshold `rel_tol`. Zero disables an optional threshold. Both tolerances must be finite and non-negative. Each iterative method documents its objective and threshold units in its module guide: a residual sum of squares, a parameter change and an L1 residual are different quantities. Inner constrained solves in MCR have their own controls. Reaching an iteration limit is a diagnostic failure, not convergence. An objective increase outside the algorithm's roundoff allowance receives its own stopping reason.
+
+The optional thresholds do not disable required stationarity checks or a
+decomposition's machine-precision correlation floor. In particular, SVD reports
+a dimensionless column-correlation quantity, not RSS. Read the selected method's
+contract instead of reusing one tolerance numerically across all methods.
 
 `ita_report` records `reason`, completed `iterations` and final `objective`. Direct methods report `ITA_STOP_DIRECT`. Use the named enum values rather than depending on their integer representations. `ITA_OK` with a relative stopping reason means only the documented numerical criterion was met; it does not prove a global optimum, physically correct factors or an appropriate data model.
 

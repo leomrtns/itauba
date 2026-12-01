@@ -1,6 +1,6 @@
 # LOWESS and natural cubic smoothing splines
 
-`itauba/smoothing.h` provides two distinct smoothers for ordinary finite
+`itauba/signal.h` provides two distinct smoothers for ordinary finite
 observation-by-variable matrices. Both use an explicit, strictly increasing
 physical coordinate array with one entry per variable. Observations can be
 time series or other ordered signals. Uneven spacing is supported. The routines

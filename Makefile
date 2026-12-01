@@ -33,7 +33,7 @@ ifeq ($(WITH_EXAMPLES),0)
 EXAMPLES :=
 endif
 
-.PHONY: all check check-python check-headers check-modules examples install check-install sanitize clean FORCE
+.PHONY: all check check-python check-docs check-headers check-modules examples install check-install sanitize clean FORCE
 all: $(BUILD)/libitauba.a $(BUILD)/libitauba.so examples
 
 $(BUILD):
@@ -80,9 +80,31 @@ check-headers: | $(BUILD)
 $(BUILD)/consumer-signal: tests/consumer_signal.c $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
 
-check-modules: $(BUILD)/consumer-signal
+$(BUILD)/consumer-metrics: tests/consumer_metrics.c $(BUILD)/libitauba.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
+
+$(BUILD)/consumer-uncertainty: tests/consumer_uncertainty.c $(BUILD)/libitauba.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
+
+$(BUILD)/consumer-compatibility: tests/consumer_compatibility.c $(HEADERS) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< -o $@
+
+$(BUILD)/consumer-compatibility-reverse: tests/consumer_compatibility.c $(HEADERS) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DITAUBA_COMPAT_REVERSE $< -o $@
+
+check-modules: $(BUILD)/consumer-signal $(BUILD)/consumer-metrics $(BUILD)/consumer-uncertainty $(BUILD)/consumer-compatibility $(BUILD)/consumer-compatibility-reverse
 	$(BUILD)/consumer-signal
-	sh tests/check_no_bayes.sh $(BUILD)/consumer-signal
+	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-signal
+	$(BUILD)/consumer-metrics
+	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-metrics
+	$(BUILD)/consumer-uncertainty
+	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-uncertainty
+	$(BUILD)/consumer-compatibility
+	$(BUILD)/consumer-compatibility-reverse
+
+# Optional maintainer check; ordinary library builds/C tests need no Python.
+check-docs:
+	python3 tests/check_api_docs.py
 
 check-python: $(BUILD)/libitauba.so
 ifeq ($(WITH_BAYES),0)

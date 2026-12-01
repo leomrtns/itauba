@@ -1,74 +1,117 @@
-# Modules, dependencies and portable builds
+# Choosing headers and implementation modules
 
-Itauba's mathematical core uses C99 and the standard mathematical library. It does not require BLAS, LAPACK, ATLAS, a sparse matrix package, Python or a Bayesian runtime. The portable CMake build discovers no numerical packages and downloads nothing. On Unix it links `libm`; on platforms where mathematics is supplied by the C runtime, it does not add `-lm`.
+Choose a header by the task, not by an individual algorithm. Each primary
+header includes its prerequisites and can be included first in C or C++.
+You never need to include `core.h` separately to make another header compile.
+Including a header declares interfaces; it does not run a method or cause the
+linker to include every declared function.
 
-The dense QR and Jacobi SVD backend is deliberately suited to small and moderate matrices. AsLS, spline fitting and the index-based Gaussian baseline conditional exploit band structure. A LAPACK backend could be useful for larger dense workloads, but none is required or provided. Build tools and optional independent validation packages are distinct from runtime dependencies.
-
-## Public include structure
-
-Include the smallest public header that provides the operations you use. Every public header can be included first, by itself, in either C or C++. An include only declares interfaces; it allocates no storage, starts no sampler and imposes no link dependency on unused functions. `<itauba.h>` is a convenience umbrella with the modules ordered from basic operations through modelling and optional inference.
-
-| Header | Purpose | Public prerequisite |
+| Your task | Include | What it supplies |
 | --- | --- | --- |
-| `itauba/core.h` | Status, iteration reports, owned matrix storage, local RNG and least squares | C standard headers |
-| `itauba/signal.h` | Normalisation, resampling, SG, baseline and background correction | Core |
-| `itauba/smoothing.h` | LOWESS and natural cubic interpolation/smoothing splines | Core |
-| `itauba/analysis.h` | PCA, N-FINDR/ATGP/PPI, integration, distances and ordered summaries | Core |
-| `itauba/extraction.h` | VCA and a documented iterative FIPPI variant | Analysis |
-| `itauba/unmix.h` | Fixed-reference fitting and MCR-ALS | Core |
-| `itauba/kalman.h` | Linear Gaussian state filtering, smoothing and trajectory draws | Core |
-| `itauba/uncertainty.h` | Generic draw propagation, summaries and extraction ensembles | Analysis |
-| `itauba/bayes.h` | Non-negative factor Gibbs sampling and chain diagnostics | Core |
-| `itauba/bayes_smoothing.h` | Proper Gaussian or asymmetric baseline posterior sampling | Core |
-| `itauba/bayes_extended.h` | Uncertain references, acquisition hierarchy and robust errors | Bayesian option/result types |
+| Own matrices, solve a small regression, manage random state | `<itauba/core.h>` | Storage, status, controls, QR, explicit local RNG |
+| Transform, smooth or correct each row signal | `<itauba/signal.h>` | Normalisation, resampling, SG, LOWESS, splines, baselines, spikes, backgrounds |
+| Summarise a matrix, fit PCA or select observed components | `<itauba/analysis.h>` | Integration, distances, entropy, PCA, N-FINDR/ATGP/PPI/VCA/FIPPI, row-lag summaries |
+| Fit known references or estimate factors | `<itauba/unmix.h>` | UCLS/NNLS/FCLS and MCR-ALS |
+| Infer states over ordered observation rows | `<itauba/kalman.h>` | Filtering, RTS smoothing and posterior trajectories |
+| Fit a posterior factor, baseline or reference model | `<itauba/bayes.h>` | The three explicitly different Bayesian models and chain diagnostics |
+| Summarise or transform supplied draws | `<itauba/uncertainty.h>` | Intervals, threshold fractions, callbacks and selection ensembles |
 
-Implementation dependencies flow from common numerical primitives towards specialised clients:
+`<itauba.h>` is an optional umbrella for applications using most domains.
+The older `smoothing.h`, `extraction.h`, `bayes_smoothing.h` and
+`bayes_extended.h` names remain compatibility wrappers around their parent
+task headers. Existing code continues to compile. New code needs none of them.
+Their contents have been consolidated; there is no second competing interface.
 
-```mermaid
-flowchart LR
-  core[Core C numerical primitives] --> signal[Signal correction]
-  core --> smoothing[LOWESS and splines]
-  core --> analysis[PCA and matrix analysis]
-  core --> unmix[UCLS NNLS FCLS MCR]
-  core --> kalman[Kalman filter RTS and path draws]
-  core --> bayes[Non-negative Gibbs sampler]
-  analysis --> extraction[VCA and iterative FIPPI]
-  analysis --> uncertainty[Generic draw propagation and selection ensembles]
-  smoothing --> bayes_smoothing[Bayesian smoothing]
-  bayes --> bayes_extended[Extended Bayesian models]
+## One header, or several?
+
+Baseline correction alone needs `signal.h`. Fixed-reference fitting alone needs
+`unmix.h`. Applying both steps in the same translation unit needs both headers.
+Getting references by N-FINDR adds `analysis.h`. This is a choice of operations,
+not a required startup sequence:
+
+```c
+#include <itauba/signal.h>   /* Correct rows; owns corrected output. */
+#include <itauba/analysis.h> /* Select original corrected rows as references. */
+#include <itauba/unmix.h>    /* Fit contributions against those references. */
 ```
 
-Arrows denote a numerical prerequisite, not an automatic execution sequence. There is no dependency from deterministic correction or factorisation to a Bayesian sampler. The uncertainty module accepts supplied draws and a caller's transformation callback; their origin can be a posterior sampler, a bootstrap, an external simulation or a sensitivity ensemble. It does not infer or attach a probability interpretation to arbitrary perturbations.
+[`examples/workflow.c`](../examples/workflow.c) implements this complete
+sequence, including dimensions, error handling and destruction. Its numerical
+inputs are ordinary arrays. File parsing is not needed.
 
-With the full static archive, the linker ordinarily pulls only the object files needed by the requested symbols. A program using only `ita_normalise` links signal and core implementation objects, without Bayesian symbols. The test suite compiles such a program against the archive and checks its symbols with `nm` where available. Shared libraries contain every selected module, which is why an explicit build selection is also supplied.
+Posterior sampling alone needs `bayes.h`. A program calling the generic summary
+helper as well adds `uncertainty.h`. If a propagation callback calls NNLS, that
+callback's translation unit includes `unmix.h`. Conversely, a callback computing
+only a ratio needs no numerical-method header beyond `uncertainty.h`.
 
-## Building without Bayesian sampling
+## Declaration dependencies versus linked code
 
-The GNU Make build accepts:
+All six specialised task headers use `core.h`. `uncertainty.h` also includes
+`analysis.h` because the ensemble signature names its selector/options types.
+This does not make generic summaries call PCA or extraction. Bayesian
+declarations depend only on core types; the standalone spline posterior's
+implementation uses the deterministic curvature kernel internally.
+
+Static libraries are selected at object-file granularity. The implementation
+has therefore been divided along computational boundaries, independently of
+the smaller public header set:
+
+| Implementation files | Responsibility |
+| --- | --- |
+| `core.c`, `linalg.c`, `svd.c`, `random.c` | Storage/validation/quantiles, QR, SVD, distributions; independently linkable |
+| `signal.c`, `baseline.c`, `background.c`, `smoothing.c` | Row transforms, baseline methods, background decompositions, LOWESS/splines |
+| `analysis.c`, `metrics.c`, `timeseries.c` | PCA, vector/integration summaries, ordered-row summaries |
+| `selection.c`, `extraction.c` | N-FINDR/ATGP/PPI and VCA/FIPPI |
+| `unmix.c`, `kalman.c` | Constrained factor fits and state-space inference |
+| `uncertainty.c`, `selection_ensemble.c` | Generic draw operations and extraction-dependent ensembles |
+| `bayes.c`, `bayes_smoothing.c`, `bayes_extended.c` | Separate probabilistic models |
+
+This removes unnecessary object dependencies: storage does not pull random
+generators; QR does not pull SVD; a band integral does not pull PCA; a draw
+summary does not pull extraction. Tests compile small consumers and inspect
+their symbols, as well as checking each public header independently.
+
+The archive normally selects required objects automatically. For embedding a
+subset of sources, retain `src/internal.h` privately and include the public
+directory. For example, a draw-summary-only executable can compile `core.c`
+and `uncertainty.c`; a band-integral executable can compile `core.c` and
+`metrics.c`. Normalisation/interpolation share `signal.c` with SG and therefore
+also require `linalg.c`, but not `svd.c` or any sampler. This is a real source
+dependency, not something an additional include can resolve.
+
+Shared libraries contain all selected objects. To exclude Bayesian sampler
+implementations explicitly:
 
 ```sh
-make BUILD=build/deterministic WITH_BAYES=0
-make BUILD=build/deterministic WITH_BAYES=0 check
+make BUILD=build/basic WITH_BAYES=0
+make BUILD=build/basic WITH_BAYES=0 check
+# Or:
+cmake -S . -B build/basic-cmake -DITAUBA_WITH_BAYES=OFF
+cmake --build build/basic-cmake --parallel 2
+ctest --test-dir build/basic-cmake --output-on-failure
 ```
 
-The corresponding CMake selection is:
+Their declarations remain installed, but calling an excluded function requires
+a full build. Make tracks the selection and replaces the archive to avoid stale
+members. No deterministic method calls a Bayesian sampler. Kalman inference
+and generic draw propagation remain available in the basic build.
 
-```sh
-cmake -S . -B build/deterministic-cmake -DITAUBA_WITH_BAYES=OFF
-cmake --build build/deterministic-cmake --parallel 2
-ctest --test-dir build/deterministic-cmake --output-on-failure
-```
+## Cost, dependencies and portability
 
-This excludes `bayes*.c` and their C tests. Normalisation, corrections, smoothers, PCA, extraction, deterministic unmixing, Kalman operations and generic uncertainty propagation remain available. Kalman trajectory simulation is a self-contained linear Gaussian operation and does not call a Gibbs sampler. The full-library allocation sweeps and complete Python posterior-reference suite require the full build and are not run by this selection; deterministic C tests, header independence and static linking checks still execute.
+The runtime uses standard C99 and mathematical functions only. There is no
+BLAS/LAPACK/ATLAS, Python or sparse-library requirement, no package discovery
+and no download during compilation. CMake links `libm` on Unix and the platform
+C runtime elsewhere. Make is the Linux/ELF convenience build; CMake provides
+portable static/shared targets, installation and `itauba::itauba` exports.
+With `BUILD_TESTING=OFF`, no C++ compiler is needed. POSIX text examples default
+off on Windows; the numerical library uses standard C interfaces.
 
-Headers for unselected modules remain installed so that other translation units may describe their types. Calling their functions requires a library built with those modules. The installed CMake package reports `ITAUBA_WITH_BAYES`; it does not silently locate or initialise another runtime. The Make build tracks module changes and replaces the archive when selection changes, avoiding stale excluded archive members. Separate build directories make the selection clear and keep variants available together.
+The dense backend targets small/moderate matrices. Header choice does not
+change numerical complexity. See [performance and reuse](performance.md) before
+putting a method in a tight loop. In particular, `_into` avoids returned matrix
+allocation but does not promise that every solver is allocation-free.
 
-The broad module selection is intentional. Applications with stricter footprint requirements can compile only the needed implementation sources. For example, basic signal correction needs `src/core.c` and `src/signal.c`, the public include directory and `src/internal.h`. The internal header is private to compilation and is not a public API. Curupixa integration can reuse this source organisation without requiring the Bayesian modules.
-
-## Portability and build validation
-
-GNU Make remains a short Linux/ELF convenience build. The CMake build supports static or shared libraries, installation, exported `itauba::itauba` targets and ordinary CMake toolchains. `BUILD_SHARED_LIBS=ON` selects a shared library; the default is static. On Windows, CMake enables automatic symbol exports for a shared build. The command-line examples use POSIX `getline`, so CMake defaults them off on Windows and can disable them elsewhere with `ITAUBA_BUILD_EXAMPLES=OFF`. The numerical library itself uses standard C interfaces.
-
-The CMake tests keep assertions active in release builds, compile every public header independently in C and, when available, C++, and build consumers through the public library target. A missing C++ compiler does not prevent building the C library. GNU linker allocation-injection tests are enabled only when supported and when the build is static. Their absence on another platform is an unrun optional test, not a numerical success.
-
-Linux GCC builds, both full and without Bayesian modules, are exercised in the cloud. CI configuration also requests a Windows CMake build with POSIX examples disabled; a successful local Linux build does not itself establish a Windows result. Recheck CI or run the chosen native toolchain before claiming that platform has been validated.
+Linux builds, full and basic, are tested in the cloud. Native Windows execution
+is not established by those tests; CI requests a Windows CMake build separately.
+GNU linker allocation injection and symbol inspection are optional facilities
+where their toolchains support them, not runtime requirements.
