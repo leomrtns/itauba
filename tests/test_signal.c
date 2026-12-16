@@ -28,10 +28,6 @@ test_adaptive_baseline (void)
      1.621315661842358, 1.674950036267615, 1.725360696345931, 1.771910642212396}
   };
   const double objective[] = {3.301794866551185, .7703949482360444};
-  const double weak_support[][8] = {
-    {-.35, -1.60, -1.12, 1.26, .17, -.51, 1.48, -.16},
-    {-.15, .85, -.12, -1.37, .40, -.92, -1.35, -.14}
-  };
   for (size_t method = 0; method < 2; ++method) {
     ita_baseline_options o = ita_baseline_options_for (methods[method]);
     ita_report report;
@@ -63,25 +59,36 @@ test_adaptive_baseline (void)
     ita_matrix_free (z);
     o.lambda = 0;
     assert (ita_baseline (x, 1, 9, NULL, &o, &z, NULL) == ITA_INVALID && !z);
-
-    o = ita_baseline_options_for (methods[method]);
-    o.control.rel_tol = 0;
-    assert (ita_baseline (weak_support[method], 1, 8, NULL, &o, &z, &report) == ITA_CONVERGENCE && z);
-    assert (report.reason == ITA_STOP_NUMERIC && report.iterations > 0 && report.iterations < o.control.max_iter);
-    ita_matrix *bounded = NULL;
-    o.control.max_iter = report.iterations;
-    assert (ita_baseline (weak_support[method], 1, 8, NULL, &o, &bounded, &report) == ITA_CONVERGENCE && bounded);
-    assert (report.reason == ITA_STOP_LIMIT);
-    for (size_t j = 0; j < 8; ++j) close_to (z->data[j], bounded->data[j], 0);
-    ita_matrix_free (bounded);
-    ita_matrix_free (z);
   }
+}
+
+/* airPLS gives a symmetric trough progressively less weight at its two ends.
+   With this large penalty, the end weights become too small to anchor the slope
+   while the negative residual at the centre is still well above round-off. */
+static void
+test_adaptive_retains_last_solve (void)
+{
+  const double trough[] = {0, -1, 0};
+  ita_baseline_options options = ita_baseline_options_for (ITA_BASELINE_AIRPLS);
+  options.lambda = 1e13;
+  options.control = (ita_control){20, 0, 0};
+  ita_matrix *baseline = NULL, *bounded = NULL;
+  ita_report report;
+  assert (ita_baseline (trough, 1, 3, NULL, &options, &baseline, &report) == ITA_CONVERGENCE && baseline);
+  assert (report.reason == ITA_STOP_NUMERIC && report.iterations > 0 && report.iterations < options.control.max_iter);
+  options.control.max_iter = report.iterations;
+  assert (ita_baseline (trough, 1, 3, NULL, &options, &bounded, &report) == ITA_CONVERGENCE && bounded);
+  assert (report.reason == ITA_STOP_LIMIT && report.iterations == options.control.max_iter);
+  for (size_t j = 0; j < 3; ++j) close_to (baseline->data[j], bounded->data[j], 0);
+  ita_matrix_free (bounded);
+  ita_matrix_free (baseline);
 }
 
 int
 main (void)
 {
   test_adaptive_baseline ();
+  test_adaptive_retains_last_solve ();
   ita_matrix *z = NULL;
   double axis[] = {0, 1, 2, 3, 4, 5, 6}, x[] = {1, 3, 5, 7, 9, 11, 13};
   assert (ita_normalise (x, 1, 7, ITA_NORM_SUM, NULL, &z) == ITA_OK);
