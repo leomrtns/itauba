@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Call the compiled C library with ctypes; NumPy is an optional convenience.
+"""Call the shared C library directly with ctypes.
 
 Run python3 examples/python_api.py build/libitauba.so after make.
-The function signatures are declared explicitly; never rely on ctypes defaults.
+Declare the C argument and result types before calling each function.
 """
 # Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT
 import ctypes as C
@@ -37,8 +37,7 @@ def main():
     if status:
         raise RuntimeError(f"matrix copy failed with status {status}")
     try:
-        # A NumPy view is possible with np.ctypeslib.as_array, but it becomes
-        # invalid when ita_matrix_free is called. Copy before retaining it.
+        # Copy the values before freeing the C allocation.
         values = [result.contents.data[j] for j in range(result.contents.cols)]
         print("owned C matrix copied into Python:", values)
     finally:

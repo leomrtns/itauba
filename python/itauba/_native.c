@@ -2,9 +2,7 @@
 /*! \file _native.c
    \brief Native CPython ownership, buffer conversion and exception machinery.
 
-   No Python object is stored in process-global mutable state. Module execution creates interpreter-local types and exceptions. Numerical
-   wrappers copy inputs before releasing the GIL; result buffers are immutable and independently owned. Array implements Python's buffer
-   protocol without requiring the NumPy C API. */
+   Array owns a read-only buffer. The module keeps its types and exceptions per interpreter. */
 #include "native.h"
 #include <stdint.h>
 #include <limits.h>
@@ -429,6 +427,15 @@ itapy_matrix (PyObject *module, ita_matrix *matrix)
   matrix->data = NULL;
   ita_matrix_free (matrix);
   return array_allocate ((PyTypeObject *)state->array_type, data, 2, shape, 1);
+}
+
+/* Consume a plain matrix result or free it and raise for a failed call. */
+PyObject *
+itapy_matrix_result (PyObject *module, ita_status status, ita_matrix *matrix)
+{
+  if (itapy_status (module, status, NULL, NULL)) return itapy_matrix (module, matrix);
+  ita_matrix_free (matrix);
+  return NULL;
 }
 
 /* Reports retain the algorithm's exact units and stopping reason as enum values. */

@@ -1,12 +1,12 @@
 # A spectral correction, mixture and calibration workflow
-The example uses 44 simulated spectra measured on 161 equally spaced wavenumbers from 400 to 1,200 cm⁻¹. Each observation contains two overlapping component spectra, a curved additive baseline and Gaussian noise. The component amounts and baselines vary among rows. The true spectra and concentrations are known from the simulation, so we can compare the fitted curves with their generating values.
+The example simulates 44 spectra on 161 equally spaced wavenumbers from 400 to 1,200 cm⁻¹. Each combines two overlapping components, a curved baseline and Gaussian noise. We use 32 rows for fitting and 12 to measure prediction error.
 
 ![Four panels show a noisy spectrum with its estimated baseline, the corrected spectrum, the ridge MCR reconstruction, and predictions against simulated concentrations on 12 held-out rows.](figures/spectral_workflow.png)
 
-*Figure 1. Panels A–C show one training spectrum. A compares the baseline from arPLS with the simulated baseline. B compares the signed corrected spectrum with the noiseless mixture. C shows the in-sample reconstruction of that corrected row from ridge MCR with one fixed spectrum and one free spectrum. D compares PLS1 predictions against simulated concentrations for 12 rows excluded from both factorisation and calibration. RMSEP is the root mean squared error of prediction in simulated response units.*
+*Figure 1. A–C show one training spectrum, its arPLS correction and its ridge MCR reconstruction. D compares PLS1 predictions with concentrations for the 12 held-out spectra. RMSEP is the root mean squared error of prediction in response units.*
 
 ## Estimate and subtract a baseline
-Choose `ITA_MODEL_ARPLS` and its method-specific defaults. The synthetic background is smooth across the narrower component peaks. Here we use a curvature penalty of 50,000 on channel second differences and a relative weight-change tolerance of 0.005. In C, `request.axis` is the physical coordinate vector and is available for plotting. The arPLS penalty is calculated in channel indices.
+Use `ITA_MODEL_ARPLS` to estimate the smooth background between the peaks. This example penalises channel second differences with a weight of 50,000. The axis gives the physical coordinates for plotting.
 
 ```c
 ita_baseline_options baseline = ita_baseline_options_for(ITA_BASELINE_ARPLS);
@@ -24,22 +24,23 @@ ita_model_result *corrected = NULL;
 ita_status status = ita_model_run(&request, &corrected);
 ```
 
-Set `request.options.baseline.estimate = 1` and run the request again when the baseline itself is needed. Compare the resulting curves, especially across broad peaks and at the spectrum ends. The corrected result retains signed values around zero. Keep these values in residuals and document any subsequent non-negativity treatment. For method settings and stopping rules, see [penalised baselines](signals.md#penalised-baselines).
+The corrected matrix is `corrected->value.matrix`. Subtract it from the original data to recover the estimated background, or set `request.options.baseline.estimate = 1` to return the background directly. Inspect the correction near broad peaks and spectrum ends. [Penalised baselines](signals.md#penalised-baselines)
 
 ## Fit a mixture
-One reference spectrum is held fixed in this example. A shifted peak shape initialises the second component. The signed ridge MCR fit uses the first 32 corrected spectra and non-negative ridge weights of 0.03 on each fitted factor. The C caller sets `request.options.ridge_mcr` to an `ita_ridge_mcr_options` object and the selector to `ITA_MODEL_RIDGE_MCR`. The result in `value.unmix` contains matrices for contributions, spectra and residuals. Subtracting the residual from the corrected observation gives the reconstruction shown in Figure 1C.
+Run `ITA_MODEL_RIDGE_MCR` on the first 32 corrected rows. In `request.options.ridge_mcr`, fix one reference, initialise the free spectrum with shifted peaks, and use ridge weights of 0.03 for both factors. Signed updates retain the corrected data on their original scale. Read the contributions, spectra and residuals from `value.unmix`. The reconstruction in panel C is the corrected observation minus the residual.
 
-If both reference spectra were measured, `ITA_MODEL_UCLS`, `ITA_MODEL_NNLS` and `ITA_MODEL_FCLS` could instead fit contributions against those fixed spectra. FCLS requires a unit-sum interpretation for the abundances on the scale of the supplied references. The same C request fields provide the input matrix and component count. The reference pointer goes in `request.options.fit.references`. To compare the outputs, examine the signed residuals across channels and any systematic change with mixture composition. Assess the factors separately from their reconstruction accuracy. [Fixed-reference fitting and MCR](unmixing.md)
+With both spectra supplied as `request.options.fit.references`, use UCLS or NNLS for fixed-reference fitting, or FCLS if the abundances sum to one on the reference scale. Compare the residuals across channels and mixture compositions. Validate the factors separately from reconstruction accuracy. [Fixed-reference fitting and MCR](unmixing.md)
 
 ## Predict a concentration
-Fit `ITA_MODEL_PLS1` on the same 32 corrected spectra with the known first-component amounts in `request.options.pls1_response`. With two latent components, the fitted model relates spectral variation to this single response. Pass the held-out corrected rows to `ita_pls1_predict` while the calibration result is alive. Baseline fitting here uses each row individually with fixed settings. In applications that learn preprocessing parameters from collections of rows, learn those parameters using the training data.
+Fit `ITA_MODEL_PLS1` on the 32 training rows with two latent components and the first component's concentrations in `request.options.pls1_response`. Predict the held-out corrected rows with `ita_pls1_predict`, passing the fitted result's `value.pls1`. The baseline fit here uses fixed settings and works on each spectrum independently. Fit any preprocessing parameters shared across spectra using training rows alone.
 
-The simulated peaks, baseline family, and noise law are shared by the training and test sets. The small prediction error in Figure 1D therefore describes interpolation in this simulation. Real applications need independent acquisitions and checks for matrix effects, instrumental shifts and concentration ranges outside the training data. [PLS1 calibration and validation](calibration.md)
+Figure 1D measures interpolation within the simulated conditions. Use independent acquisitions to assess instrument shifts, matrix effects and predictions outside the training concentration range. [PLS1 calibration and validation](calibration.md)
 
 ## Reproduce the figure
-Build a shared Itauba installation as described in the [dynamic-library guide](dynamic-library.md). From the repository root, set `prefix` to the absolute installation prefix. The workflow runs through the shared C library. The plot script needs Python and Matplotlib.
+Build the shared installation, then run these commands from the repository root. Set `prefix` to your install path if it differs from the one below. The C program writes the data for the figure and the Python script renders it with Matplotlib. [Dynamic library installation](dynamic-library.md)
 
 ```sh
+prefix="$PWD/build/shared-install"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 cc -std=c99 docs/figures/spectral_workflow.c $(pkg-config --cflags --libs itauba) \
   -lm -Wl,-rpath,"$prefix/lib" -o build/spectral-workflow
@@ -48,4 +49,4 @@ python3 docs/figures/plot_spectral_workflow.py \
   build/spectral-workflow.csv docs/figures/spectral_workflow.png
 ```
 
-The complete example checks each status and frees both successful and retained diagnostic results with the relevant library destructor. [C workflow](figures/spectral_workflow.c) · [Plot script](figures/plot_spectral_workflow.py)
+The source includes the simulation, status checks and cleanup. [C workflow](figures/spectral_workflow.c) · [Plot script](figures/plot_spectral_workflow.py)

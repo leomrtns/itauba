@@ -1,6 +1,8 @@
 # Itauba documentation
-Itauba works with row-major matrices of observations by variables. A row can contain a spectrum, a time point with simultaneous measurements, or any other signal whose variables are ordered as the selected method requires. The C library and native Python package share the same numerical implementation.
+Itauba corrects signals, fits mixtures and calibrates spectra from dense arrays. Put observations in rows and variables in columns. The C and Python APIs use the same numerical solvers.
 
-Start with the [model catalogue](models.md) to compare inputs, controls and outputs. The [shared-library guide](dynamic-library.md) builds and links a small C program. The [spectral tutorial](spectral-tutorial.md) shows how to estimate a baseline, fit mixtures and predict a concentration from calibration data.
+- [Set up](dynamic-library.md) builds the C library and links a program. See [Python usage](python.md) for the native package.
+- [Choose a model](models.md) compares inputs, options and outputs and shows how to change methods in one call.
+- [Work through a spectrum](spectral-tutorial.md) estimates a baseline, fits a mixture and predicts concentration from labelled spectra.
 
-Use the [public function index](api-index.md) for exact C contracts and the [Python guide](python.md) for Python shapes, options and errors. The [references and provenance](provenance.md) page records the scientific sources and links to the method guides.
+For an exact C function contract, use the [public function index](api-index.md). The [C API guide](api.md) covers arrays, errors and ownership. See [architecture](architecture.md) for dependency and header choices, and [references](provenance.md) for the scientific sources.

@@ -1,20 +1,23 @@
-# Build and link the shared library
+# Build and link the C library
 ## Install into a prefix
-The following commands use a C17 compiler and CMake 3.21 or newer. Run them from the Itauba checkout. The public headers support C99 and C++ consumers. This build needs no Python development headers.
+From the Itauba checkout, use Git, CMake 3.21 or newer and a C17 compiler. Use these commands to install shared libraries for a C or C++ application.
 
 ```sh
 prefix="$PWD/build/shared-install"
 cmake -S . -B build/shared -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON -DITAUBA_BUILD_PYTHON=OFF -DBUILD_TESTING=OFF \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
-cmake --build build/shared --parallel
-cmake --install build/shared
+cmake --build build/shared --config Release --parallel
+cmake --install build/shared --config Release
 ```
 
-The default configure step fetches Curupixa's current `origin/main` and builds its numerical core. Rerun configure to refresh that source. For coordinated development or an offline build, supply the existing checkout with `-DCURUPIXA_SOURCE_DIR=/absolute/path/to/curupixa`. To use a compatible installed core explicitly, pass `-DITAUBA_USE_SYSTEM_CURUPIXA=ON` and add its installation prefix to `CMAKE_PREFIX_PATH`. See [architecture and dependencies](architecture.md).
+The public headers support C99. CMake builds static libraries by default. Set `ITAUBA_WITH_BAYES=OFF` to omit posterior samplers. Set `ITAUBA_BUILD_EXAMPLES=OFF` to omit the command-line examples, which already default off on Windows. For the Python extension or wheels, see [Python installation](python.md).
+
+## Curupixa
+CMake fetches Curupixa's current `origin/main` during configuration. Run configure again to refresh an existing build. A recursive clone of Itauba works with the same build steps. CMake fetches Curupixa separately. For a local or offline build, configure with `-DCURUPIXA_SOURCE_DIR=/absolute/path/to/curupixa`. To use an installed core explicitly, set `-DITAUBA_USE_SYSTEM_CURUPIXA=ON` and add its prefix to `CMAKE_PREFIX_PATH`.
 
 ## CMake consumer
-In a separate directory, save the [first model example](models.md#run-a-model-in-c) as `compare.c` and use this `CMakeLists.txt`.
+Save the [model example](models.md#run-a-model-in-c) as `compare.c` in a separate directory. Create a `CMakeLists.txt` with the following contents.
 
 ```cmake
 cmake_minimum_required(VERSION 3.21)
@@ -29,10 +32,10 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/absolute/path/to/shared-install
 cmake --build build --config Release
 ```
 
-Run `build/compare` with a single-configuration Unix generator. With a multi-configuration generator, use the executable under `build/Release`. On Windows, put the installation's `bin` directory on `PATH` at runtime. The imported target supplies a platform-appropriate import library and transitive dependencies. On Unix, CMake normally adds a build-tree run path for this linked executable. For deployment, set an install run path or use the platform's loader configuration.
+Run `build/compare` on a single-configuration Unix build or look in `build/Release` with a multi-configuration generator. On Windows, add the installed `bin` directory to `PATH` at runtime. For deployment to other Unix environments, use an install run path or configure the loader to find the installed libraries.
 
 ## POSIX C compiler and pkg-config
-Set `prefix` to the absolute path used for installation. The `-Wl,-rpath` argument embeds a library search directory in the executable on Linux and macOS.
+Set `prefix` to the absolute installation path.
 
 ```sh
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -41,4 +44,4 @@ cc -std=c99 compare.c $(pkg-config --cflags --libs itauba) \
 ./compare
 ```
 
-If linking additional libraries that directly call Curupixa, declare their own dependency on Curupixa's core. Programs using only the Itauba dispatcher include `<itauba/model.h>` and release results with `ita_model_result_free`. The [C storage guide](api.md) describes the row-major layout, result lifetime and recoverable statuses. For a raw foreign-function example that loads the shared object by path, see [the ctypes example](../examples/python_api.py).
+On ELF systems, the GNU Make frontend builds both library variants and uses CMake to prepare Curupixa. Use `make WITH_PYTHON=0` for a C-only build and `make install PREFIX=/absolute/prefix` to install. Make checks for a new Curupixa commit when building linked targets. A local checkout can be supplied with `CURUPIXA_SOURCE_DIR=/absolute/path/to/curupixa`. The [ctypes example](../examples/python_api.py) shows how to load the shared library directly from Python.

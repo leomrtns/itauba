@@ -1,15 +1,7 @@
-"""Signal correction, unmixing and uncertainty through Itauba's native C API.
+"""Signal correction, unmixing and calibration on observation rows.
 
-Vectors are interpreted as one-row matrices. Matrices have observations in rows
-and variables in columns. Inputs are copied, numerical work releases the GIL,
-and results are immutable owned :class:`Array` objects supporting the buffer
-protocol. Use ``result.tolist()`` or, optionally, ``numpy.asarray(result)``.
-
-Numerical errors raise :class:`Error`. :class:`ConvergenceError` retains any
-valid final iterate in ``error.result`` and stopping information in
-``error.report``. A completed MCMC schedule does not establish convergence.
-
-See ``docs/python.md`` for option dictionaries, dimensions and full examples.
+Use ``model_methods()`` to find available methods and ``run_model()`` to run one.
+See ``docs/python.md`` for array conventions and examples.
 """
 
 from . import _native
@@ -69,12 +61,9 @@ def _run_baseline(method, x, /, *, axis=None, options=None, estimate=False):
 def run_model(method, /, x, **options):
     """Run a correction, extraction, calibration or fit on observation rows.
 
-    ``model_methods()`` lists the selectors in this build. Pass method-specific
-    parameters by keyword using the corresponding native function's signature.
-    Baseline selectors return corrected signals by default. Pass ``estimate=True``
-    to return the fitted baselines. For FIPPI, ``components`` sets the initial
-    candidate count. Results and retained iterates follow the native function's
-    contract.
+    Pass the selected method's arguments by keyword. Baselines return corrected
+    signals, or the fitted baseline if ``estimate=True``. For FIPPI,
+    ``components`` sets the initial candidate count.
     """
     if not isinstance(method, str):
         raise TypeError("method must be a name from model_methods()")

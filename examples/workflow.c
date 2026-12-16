@@ -1,10 +1,7 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 /*! \file workflow.c
-   \brief A minimal correction -> reference selection -> fixed-fitting pipeline.
-   Three task headers correspond to three requested operations. None needs an explicit core include or a Bayesian header. Inputs are
-   ordinary borrowed arrays: X has n=4 observations and p=7 channels; k=2 references are selected. Rubberband is appropriate for this
-   constructed linear-baseline example, not a general baseline recommendation. Every intermediate independently owns its storage. Component
-   order follows selected row IDs; no physical purity is inferred from selection. Run itauba-workflow without arguments. */
+   \brief Correct a linear baseline, select reference rows and fit their contributions.
+   Run itauba-workflow without arguments. The four rows include two pure spectra and two mixtures. */
 #include "itauba/signal.h"
 #include "itauba/analysis.h"
 #include "itauba/unmix.h"
@@ -25,18 +22,16 @@ main (void)
   ita_matrix *corrected = NULL;
   ita_extract_result *references = NULL;
   ita_unmix_result *fit = NULL;
-  ita_baseline_options baseline = ita_baseline_default ();
-  baseline.method = ITA_BASELINE_RUBBERBAND;
+  ita_baseline_options baseline = ita_baseline_options_for (ITA_BASELINE_RUBBERBAND);
 
-  /* signal.h: correct each row. Do not shift or clip signed residuals. */
+  /* Rubberband removes the line under each of these synthetic spectra. */
   ita_status status = ita_baseline_correct (x, n, p, NULL, &baseline, &corrected, NULL);
   if (status != ITA_OK) goto done;
 
-  /* analysis.h: select observed rows, retaining their identity and values. */
+  /* The selected references are copies of observed rows. */
   status = ita_extract (corrected->data, n, p, k, ITA_ATGP, NULL, &references);
   if (status != ITA_OK) goto done;
 
-  /* unmix.h: fit against those k*p references, not a dataset or image object. */
   status = ita_fit (corrected->data, n, p, references->signals->data, k, ITA_NNLS, NULL, &fit);
   if (status != ITA_OK) goto done;
   printf ("Selected corrected rows %zu and %zu; RSS=%.8g\n", references->indices[0], references->indices[1],

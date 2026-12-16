@@ -63,14 +63,6 @@ indices_list (const size_t *indices, size_t count)
   return out;
 }
 
-/* Transfer a matrix to Python on success; failures destroy any partial matrix. */
-static PyObject *
-matrix_status (PyObject *module, ita_status status, ita_matrix *matrix)
-{
-  if (!itapy_status (module, status, NULL, NULL)) { ita_matrix_free (matrix); return NULL; }
-  return itapy_matrix (module, matrix);
-}
-
 /* Build a decomposition dictionary, retaining shapes and the SVD report. */
 static PyObject *
 pca_dict (PyObject *module, const ita_pca_result *fit, const ita_report *report)
@@ -165,7 +157,7 @@ py_pca_transform (PyObject *module, PyObject *args, PyObject *kwargs)
   }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_pca_transform (&fit, input.data, input.rows, &result);
-  Py_END_ALLOW_THREADS out = matrix_status (module, status, result);
+  Py_END_ALLOW_THREADS out = itapy_matrix_result (module, status, result);
 done:
   itapy_input_clear (&mean);
   itapy_input_clear (&loadings);
@@ -194,7 +186,7 @@ py_pca_reconstruct (PyObject *module, PyObject *args, PyObject *kwargs)
   size_t rows = s == Py_None ? fit.observations : input.rows;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_pca_reconstruct (&fit, input.data, rows, &result);
-  Py_END_ALLOW_THREADS out = matrix_status (module, status, result);
+  Py_END_ALLOW_THREADS out = itapy_matrix_result (module, status, result);
 done:
   itapy_input_clear (&mean);
   itapy_input_clear (&loadings);
@@ -379,7 +371,7 @@ py_band_integral (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status =
       ita_band_integral (t.data, input.data, input.rows, input.cols, lower, upper, subtract, &result);
-  Py_END_ALLOW_THREADS out = matrix_status (module, status, result);
+  Py_END_ALLOW_THREADS out = itapy_matrix_result (module, status, result);
 done:
   itapy_input_clear (&t);
   itapy_input_clear (&input);
@@ -424,7 +416,7 @@ py_entropy (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_entropy (input.data, input.rows, input.cols, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
-  return matrix_status (module, status, result);
+  return itapy_matrix_result (module, status, result);
 }
 
 /* Average consecutive rows; columns are variables, not time points. */
@@ -448,7 +440,7 @@ py_block_average (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_block_average (input.data, input.rows, input.cols, (size_t)block, drop, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
-  return matrix_status (module, status, result);
+  return itapy_matrix_result (module, status, result);
 }
 
 /* Biased autocorrelation over ordered rows, retaining lag zero. */
@@ -471,7 +463,7 @@ py_autocorrelation (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_autocorrelation (input.data, input.rows, input.cols, (size_t)lag, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
-  return matrix_status (module, status, result);
+  return itapy_matrix_result (module, status, result);
 }
 
 /* Mean row distances at lags 1..max_lag, without dropping undefined pairs. */
@@ -499,7 +491,7 @@ py_lag_distances (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_BEGIN_ALLOW_THREADS status =
       ita_lag_distances (input.data, input.rows, input.cols, (size_t)lag, (ita_distance_method)index, &result);
   Py_END_ALLOW_THREADS itapy_input_clear (&input);
-  return matrix_status (module, status, result);
+  return itapy_matrix_result (module, status, result);
 }
 
 /* Convert factors together so their independent arrays retain a common report. */
@@ -696,7 +688,7 @@ py_pls1_predict (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_matrix *prediction = NULL;
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_pls1_predict (result, input.data, input.rows, &prediction);
-  Py_END_ALLOW_THREADS out = matrix_status (module, status, prediction);
+  Py_END_ALLOW_THREADS out = itapy_matrix_result (module, status, prediction);
 done:
   itapy_input_clear (&input);
   Py_DECREF (model);
@@ -805,7 +797,7 @@ py_draw_propagate (PyObject *module, PyObject *args, PyObject *kwargs)
                                           python_transform, &context, &result);
   free (input);
   if (PyErr_Occurred ()) { ita_matrix_free (result); return NULL; }
-  return matrix_status (module, status, result);
+  return itapy_matrix_result (module, status, result);
 }
 
 /* Propagate observed-row selection through caller-supplied matrix draws. */

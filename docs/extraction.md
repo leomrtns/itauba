@@ -1,234 +1,57 @@
 # Vertex component analysis and iterative purity extraction
-
-`include/itauba/analysis.h` declares all five matrix-general extractors. This
-guide describes VCA and iterative FIPPI alongside the methods covered in
-[analysis.md](analysis.md). Inputs are ordinary row-major `n*p` arrays with
-observations in rows. Selected signals are independently owned copies of
-original observed rows, with zero-based observation indices. They can therefore
-be used as initial references without an image object or spatial coordinates.
-
-Both calls return `ita_extract_result`, destroyed with `ita_extract_free`.
-VCA returns exactly the requested number of distinct indices. The iterative
-purity method returns a candidate set whose size can exceed its initial
-component count; inspect `result->signals->rows` before reading its indices.
-Neither method establishes that its selected observations are physically pure
-or that the requested dimension is scientifically correct. Outliers, noise and
-baseline artefacts can all be extreme observations.
+VCA returns exactly the requested number of observed rows. FIPPI grows a candidate set from a starting count. Both use the same result type and release function as the other selectors. [Observed components](analysis.md#observed-components) · [Model catalogue](models.md)
 
 ## Vertex component analysis
-
-`ita_vca` implements the linear-subspace and projective geometry of Nascimento
-and Bioucas-Dias (2005). Its usual model is
-
-\[
+For $k$ linearly independent source spectra in the columns of $M$, VCA uses the model
+$$
 x_i=\gamma_i M a_i+\epsilon_i,
-\qquad a_i\geq0,\quad \mathbf1^Ta_i=1,\quad \gamma_i>0,
-\]
-
-with `k` linearly independent source signals in the columns of `M`. The
-illumination factor \(\gamma_i\) is optional scientifically, but motivates the
-high-SNR projective normalisation. The pure-observation assumption requires
-some observations to contain a single source. Identifying a vertex when that
-assumption fails does not recover an absent pure source.
-
-The public options contain a local seed, an automatic/low/high branch selector
-and independent SVD stopping controls. Defaults are seed zero, automatic branch
-selection and at most 100 Jacobi SVD sweeps at relative orthogonality tolerance
-`8*DBL_EPSILON`. `ita_vca_diagnostics` reports the estimated SNR, branch
-threshold, selected branch and final inner-decomposition report. The routines
-do not consult the process-global random state.
+\qquad a_i\geq0,\quad \mathbf1^Ta_i=1,\quad \gamma_i>0.
+$$
+The high-SNR projection accounts for positive illumination factors $\gamma_i$. Recovering the actual sources requires pure observations at the vertices. The caller can choose either projection or use automatic selection. Defaults use seed zero and at most 100 SVD sweeps with relative tolerance `8*DBL_EPSILON`.
 
 ### SNR estimate and branch choice
-
-The implementation first divides all entries by a common positive scale to
-avoid overflow. This does not affect the selected observations or SNR. Let
-\(\mu\) be the observation mean, let \(s_r\) be the singular values of the
-centred scaled matrix, and let `p` be the channel count. The power estimates
-are
-
-\[
-P_y=\frac1n\sum_i\|x_i\|^2,
-\qquad P_x=\|\mu\|^2+\frac1n\sum_{r=1}^{k}s_r^2,
-\]
-
-\[
-\widehat{\mathrm{SNR}}=10\log_{10}
-\frac{P_x-(k/p)P_y}{P_y-P_x}.
-\]
-
-The automatic branch threshold is \(15+10\log_{10}(k)\) dB. This estimate assumes
-the signal-subspace/noise picture underlying VCA; it is not a general
-likelihood-based estimate of an arbitrary noise process. When the projection
-residual is within `128*DBL_EPSILON` of the total power scale, the estimate is
-positive infinity and the high-SNR branch is selected. This includes retaining
-the full channel subspace: no orthogonal noise dimension is then available to
-estimate noise, so infinity must not be interpreted as proof of noise-free
-measurements. A non-positive estimated signal power with positive noise gives
-negative infinity and the low-SNR branch. A materially negative noise estimate
-is a numerical error.
-
-Explicit branch selection is available for sensitivity checks. It does not
-make the model assumptions true. Diagnostics still provide the automatic SNR
-estimate so that the override is visible to the caller.
+After scaling the data by the maximum absolute entry, let $\mu$ be the column means and $s_r$ the centred singular values. With $p$ variables, the power estimates and estimated SNR are
+$$
+P_y=\frac1n\sum_i\lVert x_i\rVert^2,
+\qquad P_x=\lVert\mu\rVert^2+\frac1n\sum_{r=1}^{k}s_r^2,
+\qquad \widehat{\mathrm{SNR}}=10\log_{10}\frac{P_x-(k/p)P_y}{P_y-P_x}.
+$$
+The automatic branch is low below $15+10\log_{10}(k)$ dB and high otherwise. A projection residual within `128*DBL_EPSILON` of the power scale gives infinite SNR. This includes a full channel subspace, which leaves no orthogonal dimension for estimating noise. Non-positive signal power with positive noise gives negative infinity. A materially negative noise power gives `ITA_NUMERIC`. Diagnostics give the estimate, threshold, selected branch and last SVD report even when the branch is supplied explicitly.
 
 ### Low-SNR affine projection
-
-Let \(z_i\in\mathbb R^{k-1}\) be centred PCA scores. This branch constructs
-
-\[
+The low-SNR branch uses the first $k-1$ centred PCA scores $z_i$ and lifts the simplex into $k$ dimensions.
+$$
 y_i=\begin{bmatrix}z_i/c\\1\end{bmatrix},
-\qquad c=\max_i\|z_i\|.
-\]
-
-The affine lift represents a `k`-vertex simplex in `k` dimensions while
-preserving its projected affine geometry. It requires numerical affine rank
-at least `k-1`. Retained singular values at most `1e-12` times the leading
-singular value are treated as absent. Its fixed last coordinate supplies the
-initial auxiliary direction in the vertex search.
+\qquad c=\max_i\lVert z_i\rVert.
+$$
+It needs affine rank $k-1$. A singular value at most `1e-12` times the largest counts as zero.
 
 ### High-SNR projective projection
-
-This branch takes the leading `k` right singular vectors of the **uncentred**
-matrix and projects observations into that linear subspace. Calling the
-projected rows \(z_i\) and their mean \(u\), it constructs
-
-\[
+The high-SNR branch takes the first $k$ uncentred scores $z_i$ with mean $u$. The projection sends positive rays to the hyperplane $u^Ty_i=1$.
+$$
 y_i=\frac{z_i}{u^Tz_i}.
-\]
-
-This puts positive rays on the common affine hyperplane \(u^Ty_i=1\), removing
-positive illumination factors in the ideal conic mixture model. The matrix
-must have numerical linear rank at least `k`. Every denominator must exceed
-`128*DBL_EPSILON*||u||*||z_i||`; crossing or approaching the projection pole,
-including a zero row, returns `ITA_NUMERIC`. An arbitrary signed matrix may
-violate this condition even if it has full rank. Use the affine branch only
-when that branch's own affine model is appropriate. No clipping or shifting
-is used to manufacture a valid geometry.
-
-The projective coordinates are finally divided by a common maximum magnitude
-to avoid overflow in subsequent calculations. This common scaling does not
-change vertex selection.
+$$
+It needs linear rank $k$ and each denominator must exceed `128*DBL_EPSILON*||u||*||z_i||`. A projection near or beyond the pole returns `ITA_NUMERIC`. VCA scales the projected coordinates by their common maximum magnitude before selecting vertices.
 
 ### Orthogonal vertex selection
+VCA projects a Gaussian direction orthogonally to the selected vertices, starting with the last coordinate axis as an auxiliary constraint. It selects the unused row with the greatest absolute projection and breaks ties by row order. It uses two orthogonalisation passes and up to 64 attempts per direction. Numerically unresolved vertices return `ITA_RANK` and failure to obtain a finite search direction returns `ITA_NUMERIC`.
 
-For the first vertex, a Gaussian direction is projected orthogonally to the
-auxiliary last-coordinate unit vector. For subsequent vertices, it is
-projected orthogonally to the span of previously selected projected vertices.
-The row with greatest absolute projection is selected. Its original index
-must differ from every previously selected index. Ties use the smaller row
-index.
-
-The implementation builds an orthonormal basis with two orthogonalisation
-passes, avoiding a repeatedly calculated pseudoinverse. A direction with
-numerically zero orthogonal part is redrawn, with a hard limit of 64 attempts
-per vertex. Failure to obtain a finite direction returns `ITA_NUMERIC`;
-insufficient independent projected geometry returns `ITA_RANK`. This finite
-retry bound is an internal numerical safeguard, not an iterative optimiser
-or MCMC convergence criterion.
-
-For `k=1`, there is no simplex direction to find; the call selects the
-non-zero observation with greatest Euclidean norm directly. This explicit
-single-component convention is shared with the other extractors. A zero
-matrix returns `ITA_RANK`.
-
-The result report has `ITA_STOP_DIRECT`, `k` selection steps and the absolute
-projection magnitude at the final step on the internally scaled projected
-coordinates. That dimensionless objective describes the final geometric
-selection, not an optimisation residual. The SVD report in the diagnostics
-has its own dimensionless orthogonality objective and finite sweep bound.
-An exhausted inner SVD returns `ITA_CONVERGENCE` and a `NULL` extraction
-result; it has not completed vertex selection.
+The successful report gives the selection count, `ITA_STOP_DIRECT` and the last absolute projection magnitude in scaled coordinates. A one-component selection reports the squared norm of the chosen row on scaled data. An inner SVD limit returns `ITA_CONVERGENCE` with null output.
 
 ## Deterministic iterative pixel purity variant
+`ita_fippi` uses an ATGP-seeded variant of Chang and Plaza's iterative purity approach. Choose `initial_components` and any whitening or dimension reduction before calling it.
 
-`ita_fippi` implements an explicitly specified ATGP-seeded, deterministic
-skewer-closure variant of the fast iterative pixel purity approach of Chang
-and Plaza (2006). The name "pixel" is historical: rows may be time-series
-observations, spectra or any other ordinary vectors. This is an iterative
-data-derived-skewer algorithm; it is not random PPI with a different name.
+1. Select the initial rows with ATGP.
+2. Project all observations onto each current candidate row. Count both extremes for each direction, breaking ties by row order.
+3. Append newly found rows in increasing index order. Use them as directions in the next sweep.
 
-The full published workflow discusses dimension estimation and data
-preparation. Itauba leaves these scientific decisions explicit: the caller
-supplies `initial_components`, and no HFC virtual-dimension estimate, noise
-covariance estimate or implicit noise whitening is imposed. If a noise model
-justifies whitening or a reduced signal subspace, prepare that ordinary
-matrix explicitly, while retaining the map to the original observations.
-The following precise variant is what the C call implements and tests.
-
-1. Apply ATGP to choose `initial_components` linearly independent observed
-   rows, establishing the initial candidate set \(C_0\). ATGP controls and
-   its `1e-12` relative residual-norm rank threshold are described in
-   [analysis.md](analysis.md). For one seed, use the greatest-energy row.
-2. At iteration \(h\), treat each row indexed by \(C_h\) as a projection
-   skewer. Project **all** observations onto each skewer and count the
-   observation attaining its minimum and maximum. Equal projections choose
-   the lowest index. Unit skewer normalisation is unnecessary because it
-   cannot change these extremes.
-3. Form \(E_h\), the observations attaining at least one extreme, and set
-   \(C_{h+1}=C_h\cup E_h\). Append newly discovered indices in increasing
-   observation order. New candidates become skewers in the following sweep,
-   keeping each sweep well-defined.
-4. Continue until the candidate set stops changing, a configured tolerance
-   applies, or the finite outer iteration limit is reached.
-
-For example, the four rows `(3,0)`, `(0,2.5)`, `(-1,1)` and `(1,1)` start
-with the first row as the greatest-energy skewer. Its projection discovers
-the third row. In the second sweep, the third row's direction discovers the
-second row. The third sweep adds no candidates. This produces three
-candidates from one initial seed, a genuinely iterative outcome with no
-random directions.
-
-The candidate union grows monotonically and can contain an initial ATGP row
-that is not subsequently extreme. Consequently this API returns a **candidate
-set**, not a promise of exactly `initial_components` pure sources. A final
-count greater than the seed count is expected. Further pruning or constrained
-fitting is a separate scientific decision. Dot products use a common scaling
-of the input, preserving extrema while limiting overflow. Amplitude and
-preprocessing choices affect skewer geometry; FIPPI is not generally invariant
-to independently rescaling observations.
+With input rows `(3,0)`, `(0,2.5)`, `(-1,1)` and `(1,1)`, one seed selects the first row. Its direction finds the third row. That direction finds the second row in sweep two. Sweep three adds no rows. The final candidate set can exceed the seed count, as in this example. Common scaling limits arithmetic overflow and preserves extrema. Rescaling rows individually can change the geometry.
 
 ### Stopping and returned state
-
-The default outer bound is 1000 complete sweeps, with both tolerances zero.
-Zero tolerances disable approximate stopping, but an unchanged candidate set
-still establishes the exact discrete fixed point. As at least one candidate
-is added by every nonterminal default sweep, the candidate set also gives a
-finite bound in terms of the observation count.
-
-`control.abs_tol` bounds the number of newly added candidates per sweep,
-in units of observations. `control.rel_tol` bounds this count divided by
-the number of candidates at the start of the sweep. Positive tolerances can
-stop before exact closure and should be chosen with that interpretation.
-The report distinguishes `ITA_STOP_ABSOLUTE`, `ITA_STOP_RELATIVE` and
-`ITA_STOP_LIMIT`; an exact unchanged set uses `ITA_STOP_RELATIVE` even when
-the approximate relative threshold is disabled. The objective is the final
-candidate count, a discrete set-size diagnostic rather than RSS.
-
-An outer limit returns `ITA_CONVERGENCE` and an allocated current candidate
-set. The associated `counts` array has `n` entries from the final completed
-sweep. Its sum is twice the number of skewers at that sweep's start; after
-a sweep that discovered new rows, this can be smaller than twice the final
-candidate count. Other failures return a `NULL` result. Input and returned
-signals remain independently owned throughout.
+The default stops when the set stops growing or after 1000 sweeps. Positive absolute tolerance bounds new candidates per sweep. Relative tolerance divides new candidates by the count at the start of the sweep. The report gives the sweep count and final candidate count, with `ITA_STOP_RELATIVE` at the exact fixed point. A sweep limit returns `ITA_CONVERGENCE` and the current set. The `n` extreme counts come from the final completed sweep and sum to twice the number of directions it used.
 
 ## Validation and provenance
-
-The C tests use a triangle with known barycentric interior points to check
-both VCA branches, a positively illuminated cone to check projective
-invariance, and isotropic variation with independently calculated SNR
-`10*log10(24)` to exercise automatic low-SNR selection. They check exact
-original-row ownership, unique indices, seeded reproducibility, rank errors,
-projection poles, dimensions and SVD iteration limits. FIPPI is checked
-against the hand-calculated three-sweep example above, including its
-candidate-count change, final extreme counts and intermediate iteration-limit
-state. Independent Python checks exercise the geometry separately.
-
-The source is an original C implementation of the equations and algorithms
-described here. The supported Specimage package and migration notes were
-inspected for current semantics; its archived VCA routines and third-party
-FIPPI implementation were not translated or incorporated. In particular,
-there is no copied GPL implementation or dependency. No statement of
-scientific validation is inferred from the archived experiments.
+Tests cover both VCA branches, positive illumination, known low SNR and projection poles. The FIPPI tests check the example above, including the intermediate state at a sweep limit. See [validation](validation.md) and [provenance](provenance.md).
 
 - Nascimento, J. M. P. and Bioucas-Dias, J. M. (2005). Vertex component
   analysis: a fast algorithm to unmix hyperspectral data. *IEEE Transactions
@@ -238,9 +61,3 @@ scientific validation is inferred from the archived experiments.
   implementation of pixel purity index. *IEEE Geoscience and Remote Sensing
   Letters*, 3(1), 63–67.
   DOI: [10.1109/LGRS.2005.856701](https://doi.org/10.1109/LGRS.2005.856701).
-
-These bibliographic records identify the mathematical methods. Publisher-link
-verification during this cloud session was blocked by the network policy
-(HTTP 403), including the permitted retry; the documentation does not claim
-that a publisher full text was retrieved or that this specified FIPPI variant
-duplicates every preprocessing and dimension-selection step of that paper.

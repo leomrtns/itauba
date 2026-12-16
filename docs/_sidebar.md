@@ -1,16 +1,14 @@
 - [Overview](README.md)
-- [Model catalogue](models.md)
-- [Spectral workflow tutorial](spectral-tutorial.md)
-- [Link the shared library](dynamic-library.md)
+- [Build and link the C library](dynamic-library.md)
+- [Use Python](python.md)
+- [Choose a model](models.md)
+- [Spectral tutorial](spectral-tutorial.md)
 
-- C and Python
-  - [C storage and errors](api.md)
-  - [Public function index](api-index.md)
-  - [Python usage](python.md)
-  - [Python signals](python-signals.md)
-  - [Python analysis](python-analysis.md)
-  - [Python model contracts](python-models.md)
+- Reference
+  - [C arrays and errors](api.md)
+  - [C functions](api-index.md)
   - [Examples](examples.md)
+  - [Scientific references](provenance.md)
 
 - Methods
   - [Signal correction](signals.md)
@@ -26,13 +24,6 @@
   - [Draw summaries and propagation](uncertainty.md)
 
 - Development
-  - [Architecture and dependencies](architecture.md)
-  - [Source map](source-map.md)
-  - [Validation](validation.md)
-  - [Native builds and tests](validation-native.md)
-  - [Extension validation](validation-extensions.md)
-  - [Performance](performance.md)
-  - [Coverage](coverage.md)
-  - [References and provenance](provenance.md)
+  - [Dependencies and headers](architecture.md)
   - [Maintainer guide](development.md)
-  - [C style](c-style.md)
+  - [Validation](validation.md)

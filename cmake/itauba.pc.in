@@ -1,8 +1,8 @@
 # Resolve this file relative to itself so relocated wheels/prefixes remain usable.
-prefix=${pcfiledir}/../..
+prefix=${pcfiledir}/@itauba_pc_prefix@
 exec_prefix=${prefix}
-libdir=${prefix}/lib
-includedir=${prefix}/include
+libdir=${pcfiledir}/..
+includedir=${prefix}/@itauba_pc_include@
 
 Name: itauba
 Description: General signal correction and Bayesian unmixing in C

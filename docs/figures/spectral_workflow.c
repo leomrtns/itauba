@@ -14,7 +14,7 @@ gaussian (double axis, double centre, double width)
   return exp (-0.5 * offset * offset);
 }
 
-/* Use numbered series with a shared CSV schema for the plotting script. */
+/* Write a named series using the plotting script's CSV schema. */
 static void
 point (const char *series, double x, double y)
 {
@@ -52,7 +52,7 @@ main (void)
   }
 
   int exit_code = 1;
-  ita_model_result *corrected = NULL, *estimated = NULL, *mixture = NULL, *calibration = NULL;
+  ita_model_result *corrected = NULL, *mixture = NULL, *calibration = NULL;
   ita_matrix *prediction = NULL;
   ita_model_request request = ita_model_request_default (ITA_MODEL_ARPLS);
   request.x = spectra;
@@ -65,12 +65,6 @@ main (void)
   baseline.control.rel_tol = 0.005;
   request.options.baseline.parameters = &baseline;
   ita_status status = ita_model_run (&request, &corrected);
-  if (status != ITA_OK) goto done;
-
-  request.x = spectra + shown * channels;
-  request.rows = 1;
-  request.options.baseline.estimate = 1;
-  status = ita_model_run (&request, &estimated);
   if (status != ITA_OK) goto done;
 
   /* Anchor the first spectrum to a reference and initialise the second at a shifted peak shape. */
@@ -110,10 +104,11 @@ main (void)
 
   printf ("series,x,y\n");
   for (size_t j = 0; j < channels; ++j) {
+    double observed = spectra[shown * channels + j];
     double value = corrected->value.matrix->data[shown * channels + j];
-    point ("observed", axis[j], spectra[shown * channels + j]);
+    point ("observed", axis[j], observed);
     point ("true_baseline", axis[j], true_baseline[j]);
-    point ("estimated_baseline", axis[j], estimated->value.matrix->data[j]);
+    point ("estimated_baseline", axis[j], observed - value);
     point ("corrected", axis[j], value);
     point ("true_signal", axis[j], true_signal[j]);
     point ("mcr_reconstruction", axis[j], value - mixture->value.unmix->residual->data[shown * channels + j]);
@@ -126,7 +121,6 @@ done:
   ita_matrix_free (prediction);
   ita_model_result_free (calibration);
   ita_model_result_free (mixture);
-  ita_model_result_free (estimated);
   ita_model_result_free (corrected);
   return exit_code;
 }

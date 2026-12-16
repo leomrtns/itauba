@@ -10,7 +10,7 @@ from module_map import relative
 class RepositoryPaths(unittest.TestCase):
     """Native separators must never leak into include names or Markdown URLs."""
 
-    def test_host_independent_annotations_and_links(self):
+    def test_host_independent_links(self):
         for path_type, root in ((PurePosixPath, '/checkout/project'),
                                 (PureWindowsPath, r'D:\a\project\project')):
             base = path_type(root)

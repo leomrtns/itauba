@@ -2,39 +2,8 @@
 /*! \file _models.c
    \brief Native CPython adapters for explicitly specified Bayesian and state-space models.
 
-   Numerical inputs are copied before releasing the GIL. Returned Matrix objects own their storage. A private capsule retains Kalman or
-   extended-model results needed by subsequent operations; capsules never retain borrowed Python buffers. The C API remains independent of
-   Python and reports recoverable statuses. */
+   The filter and extended sampler keep a native result for smoothing, sampling or prediction. Public arrays own separate copies. */
 #include "native.h"
-#include "itauba/kalman.h"
-#if ITAUBA_WITH_BAYES
-#include "itauba/bayes.h"
-#endif
-#include <math.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-
-/* Transfer the private helper's input copy into this adapter's cleanup block. */
-static int
-ita_py_array (PyObject *object, double **data, size_t *rows, size_t *cols)
-{
-  itapy_input input = {0};
-  if (!itapy_input_get (object, &input, "array")) return 0;
-  *data = input.data;
-  *rows = input.rows;
-  *cols = input.cols;
-  return 1;
-}
-
-/* Normalise native statuses through the extension's per-module exception types. */
-static int
-ita_py_raise (PyObject *module, ita_status status, PyObject *result)
-{
-  return itapy_status (module, status, result, NULL);
-}
-
-#define ita_py_matrix_copy(data, rows, cols) itapy_array (module, data, rows, cols)
 
 /* Reject misspelled controls rather than silently running a different model. */
 static int
@@ -61,30 +30,10 @@ model_option (PyObject *options, const char *name)
   return options && options != Py_None ? PyDict_GetItemString (options, name) : NULL;
 }
 
-/* Convert nonnegative sizes without signed truncation or accepting float controls. */
+/* Hold the argument during __index__, which can remove a dictionary entry. */
 static int
-model_size (PyObject *options, const char *name, size_t *value)
+seed_value (PyObject *item, uint64_t *value)
 {
-  PyObject *item = model_option (options, name);
-  if (!item) return 1;
-  /* __index__ may remove its own dictionary entry. */
-  Py_INCREF (item);
-  PyObject *index = PyNumber_Index (item);
-  Py_DECREF (item);
-  if (!index) return 0;
-  size_t converted = PyLong_AsSize_t (index);
-  Py_DECREF (index);
-  if (PyErr_Occurred ()) return 0;
-  *value = converted;
-  return 1;
-}
-
-#if ITAUBA_WITH_BAYES
-/* Seeds accept the complete uint64 domain, including reproducible seed zero. */
-static int
-model_seed (PyObject *options, const char *name, uint64_t *value)
-{
-  PyObject *item = model_option (options, name);
   if (!item) return 1;
   Py_INCREF (item);
   PyObject *index = PyNumber_Index (item);
@@ -97,6 +46,7 @@ model_seed (PyObject *options, const char *name, uint64_t *value)
   return 1;
 }
 
+#if ITAUBA_WITH_BAYES
 /* Model-specific domain constraints remain enforced by the C implementation. */
 static int
 model_double (PyObject *options, const char *name, double *value)
@@ -111,39 +61,24 @@ model_double (PyObject *options, const char *name, double *value)
 }
 #endif
 
-/* Set-and-release keeps dictionary result construction safe on allocation failure. */
+/* Copy an optional array with a known entry count. The caller owns the copy. */
 static int
-model_set (PyObject *dictionary, const char *name, PyObject *value)
+model_array (PyObject *object, size_t count, itapy_input *input, const char *name)
 {
-  if (!value) return 0;
-  int success = PyDict_SetItemString (dictionary, name, value) == 0;
-  Py_DECREF (value);
-  return success;
-}
-
-/* Convert optional arrays and require the exact advertised number of doubles. */
-static int
-model_array (PyObject *object, size_t count, double **data, const char *name)
-{
-  *data = NULL;
-  if (!object || object == Py_None) return 1;
-  size_t rows, cols;
-  if (!ita_py_array (object, data, &rows, &cols)) return 0;
-  if (rows > SIZE_MAX / cols || rows * cols != count) {
-    free (*data);
-    *data = NULL;
+  if (!itapy_optional_input (object, input, name)) return 0;
+  if (input->data && input->count != count) {
+    itapy_input_clear (input);
     PyErr_Format (PyExc_ValueError, "%s has the wrong number of entries", name);
     return 0;
   }
   return 1;
 }
 
-/* Expose flattened tensors as independent 2D buffers with explicit metadata. */
+/* Add a copied matrix to the result dictionary. */
 static int
 model_matrix (PyObject *module, PyObject *result, const char *name, const double *data, size_t rows, size_t cols)
 {
-  if (!data) return model_set (result, name, Py_NewRef (Py_None));
-  return model_set (result, name, ita_py_matrix_copy (data, rows, cols));
+  return itapy_dict_set (result, name, data ? itapy_array (module, data, rows, cols) : Py_NewRef (Py_None));
 }
 
 /* Preserve the natural draw/tensor dimensions in the Python buffer protocol. */
@@ -151,7 +86,7 @@ static int
 model_tensor (PyObject *module, PyObject *result, const char *name, const double *data, size_t ndim,
               const size_t *shape)
 {
-  return model_set (result, name, data ? itapy_tensor (module, data, ndim, shape) : Py_NewRef (Py_None));
+  return itapy_dict_set (result, name, data ? itapy_tensor (module, data, ndim, shape) : Py_NewRef (Py_None));
 }
 
 /* Capsule destruction calls exactly the matching library destructor. */
@@ -176,10 +111,10 @@ kalman_pointer (PyObject *result, PyObject **owner)
 
 /* Validate a strided model array before exposing its pointer to C. */
 static int
-kalman_block (PyObject *model, const char *name, size_t blocks, size_t entries, size_t stride, double **out)
+kalman_block (PyObject *model, const char *name, size_t blocks, size_t entries, size_t stride, itapy_input *out)
 {
   PyObject *object = model_option (model, name);
-  if (!blocks) { *out = NULL; return 1; }
+  if (!blocks) return 1;
   if (!object || object == Py_None) { PyErr_Format (PyExc_ValueError, "model requires %s", name); return 0; }
   if (stride && stride < entries) {
     PyErr_Format (PyExc_ValueError, "%s stride is smaller than one block", name);
@@ -213,26 +148,27 @@ py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
                                       "measurement_stride",
                                       NULL};
   PyObject *y_object, *model, *mask_object = Py_None, *result = NULL;
-  double *y = NULL, *mask_values = NULL, *arrays[6] = {NULL};
+  itapy_input y = {0}, mask_values = {0}, initial_mean = {0}, initial_covariance = {0};
+  itapy_input transition = {0}, observation = {0}, process = {0}, measurement = {0};
   unsigned char *mask = NULL;
   ita_kalman_result *filter = NULL;
-  size_t steps, variables, mean_rows, mean_cols;
   ita_kalman_model specification = {0};
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|O:kalman_filter", keywords, &y_object, &model, &mask_object) ||
       !model_keys (model, names))
     return NULL;
-  if (!ita_py_array (y_object, &y, &steps, &variables)) goto done;
+  if (!itapy_input_get (y_object, &y, "y")) goto done;
+  size_t steps = y.rows, variables = y.cols;
   PyObject *mean = model_option (model, "initial_mean");
   Py_XINCREF (mean);
-  int have_mean = mean && ita_py_array (mean, &arrays[4], &mean_rows, &mean_cols);
+  int have_mean = mean && itapy_input_get (mean, &initial_mean, "initial_mean");
   Py_XDECREF (mean);
   if (!have_mean) {
     if (!PyErr_Occurred ()) PyErr_SetString (PyExc_ValueError, "model requires initial_mean");
     goto done;
   }
-  specification.states = mean_rows * mean_cols;
-  size_t states = specification.states;
-  if (!model_size (model, "states", &specification.states) || specification.states != states) {
+  size_t states = initial_mean.count;
+  specification.states = states;
+  if (!itapy_size (model, "states", &specification.states) || specification.states != states) {
     if (!PyErr_Occurred ()) PyErr_SetString (PyExc_ValueError, "states must equal the size of initial_mean");
     goto done;
   }
@@ -240,48 +176,45 @@ py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
     PyErr_SetString (PyExc_OverflowError, "invalid or overflowing model dimensions");
     goto done;
   }
-  if (!model_size (model, "transition_stride", &specification.transition_stride) ||
-      !model_size (model, "observation_stride", &specification.observation_stride) ||
-      !model_size (model, "process_stride", &specification.process_stride) ||
-      !model_size (model, "measurement_stride", &specification.measurement_stride) ||
-      !kalman_block (model, "transition", steps - 1, states * states, specification.transition_stride, &arrays[0]) ||
-      !kalman_block (model, "observation", steps, variables * states, specification.observation_stride, &arrays[1]) ||
+  if (!itapy_size (model, "transition_stride", &specification.transition_stride) ||
+      !itapy_size (model, "observation_stride", &specification.observation_stride) ||
+      !itapy_size (model, "process_stride", &specification.process_stride) ||
+      !itapy_size (model, "measurement_stride", &specification.measurement_stride) ||
+      !kalman_block (model, "transition", steps - 1, states * states, specification.transition_stride, &transition) ||
+      !kalman_block (model, "observation", steps, variables * states, specification.observation_stride, &observation) ||
       !kalman_block (model, "process_covariance", steps - 1, states * states, specification.process_stride,
-                     &arrays[2]) ||
+                     &process) ||
       !kalman_block (model, "measurement_covariance", steps, variables * variables, specification.measurement_stride,
-                     &arrays[3]) ||
-      !kalman_block (model, "initial_covariance", 1, states * states, 0, &arrays[5]) ||
-      !model_array (mask_object, steps * variables, &mask_values, "observed"))
+                     &measurement) ||
+      !kalman_block (model, "initial_covariance", 1, states * states, 0, &initial_covariance) ||
+      !model_array (mask_object, y.count, &mask_values, "observed"))
     goto done;
-  if (mask_values) {
-    mask = malloc (steps * variables);
+  if (mask_values.data) {
+    mask = malloc (y.count);
     if (!mask) { PyErr_NoMemory (); goto done; }
-    for (size_t i = 0; i < steps * variables; ++i) {
-      if (mask_values[i] != 0 && mask_values[i] != 1) {
+    for (size_t i = 0; i < y.count; ++i) {
+      double value = mask_values.data[i];
+      if (value != 0 && value != 1) {
         PyErr_SetString (PyExc_ValueError, "observed entries must be zero or one");
         goto done;
       }
-      mask[i] = (unsigned char)mask_values[i];
+      mask[i] = (unsigned char)value;
     }
   }
-  specification.transition = arrays[0];
-  specification.observation = arrays[1];
-  specification.process_covariance = arrays[2];
-  specification.measurement_covariance = arrays[3];
-  specification.initial_mean = arrays[4];
-  specification.initial_covariance = arrays[5];
+  specification.transition = transition.data;
+  specification.observation = observation.data;
+  specification.process_covariance = process.data;
+  specification.measurement_covariance = measurement.data;
+  specification.initial_mean = initial_mean.data;
+  specification.initial_covariance = initial_covariance.data;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_kalman_filter (y, steps, variables, mask, &specification, &filter);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    ita_py_raise (module, status, NULL);
-    goto done;
-  }
+  Py_BEGIN_ALLOW_THREADS status = ita_kalman_filter (y.data, steps, variables, mask, &specification, &filter);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   result = PyDict_New ();
   if (!result ||
-      !model_set (result, "shape",
+      !itapy_dict_set (result, "shape",
                   Py_BuildValue ("(nnn)", (Py_ssize_t)steps, (Py_ssize_t)variables, (Py_ssize_t)states)) ||
-      !model_set (result, "log_likelihood", PyFloat_FromDouble (filter->log_likelihood)) ||
+      !itapy_dict_set (result, "log_likelihood", PyFloat_FromDouble (filter->log_likelihood)) ||
       !model_matrix (module, result, "predicted_mean", filter->predicted_mean, steps, states) ||
       !model_tensor (module, result, "predicted_covariance", filter->predicted_covariance, 3,
                      (size_t[]){steps, states, states}) ||
@@ -301,17 +234,22 @@ py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
     if (!count) { Py_DECREF (counts); Py_CLEAR (result); goto done; }
     PyTuple_SET_ITEM (counts, (Py_ssize_t)i, count);
   }
-  if (!model_set (result, "observed_count", counts)) { Py_CLEAR (result); goto done; }
+  if (!itapy_dict_set (result, "observed_count", counts)) { Py_CLEAR (result); goto done; }
   PyObject *capsule = PyCapsule_New (filter, "itauba.kalman_filter", kalman_capsule_free);
   if (!capsule) { Py_CLEAR (result); goto done; }
   filter = NULL; /* The capsule owns the result even if dictionary insertion fails. */
-  if (!model_set (result, "_native", capsule)) Py_CLEAR (result);
+  if (!itapy_dict_set (result, "_native", capsule)) Py_CLEAR (result);
 done:
   ita_kalman_result_free (filter);
-  free (y);
-  free (mask_values);
+  itapy_input_clear (&y);
+  itapy_input_clear (&mask_values);
+  itapy_input_clear (&transition);
+  itapy_input_clear (&observation);
+  itapy_input_clear (&process);
+  itapy_input_clear (&measurement);
+  itapy_input_clear (&initial_mean);
+  itapy_input_clear (&initial_covariance);
   free (mask);
-  for (size_t i = 0; i < 6; ++i) free (arrays[i]);
   return result;
 }
 
@@ -326,10 +264,10 @@ py_kalman_smooth (PyObject *module, PyObject *object)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_kalman_smooth (filter, &smooth);
   Py_END_ALLOW_THREADS Py_DECREF (owner);
-  if (status != ITA_OK) { ita_py_raise (module, status, NULL); return NULL; }
+  if (!itapy_status (module, status, NULL, NULL)) return NULL;
   PyObject *result = PyDict_New ();
   if (!result ||
-      !model_set (result, "shape", Py_BuildValue ("(nn)", (Py_ssize_t)smooth->steps, (Py_ssize_t)smooth->states)) ||
+      !itapy_dict_set (result, "shape", Py_BuildValue ("(nn)", (Py_ssize_t)smooth->steps, (Py_ssize_t)smooth->states)) ||
       !model_matrix (module, result, "mean", smooth->mean, smooth->steps, smooth->states) ||
       !model_tensor (module, result, "covariance", smooth->covariance, 3,
                      (size_t[]){smooth->steps, smooth->states, smooth->states}))
@@ -349,14 +287,7 @@ py_kalman_sample (PyObject *module, PyObject *args, PyObject *kwargs)
     return NULL;
   if (draws <= 0) { PyErr_SetString (PyExc_ValueError, "draws must be positive"); return NULL; }
   uint64_t seed = 1;
-  if (seed_object) {
-    PyObject *index = PyNumber_Index (seed_object);
-    if (!index) return NULL;
-    unsigned long long value = PyLong_AsUnsignedLongLong (index);
-    Py_DECREF (index);
-    if (PyErr_Occurred ()) return NULL;
-    seed = (uint64_t)value;
-  }
+  if (!seed_value (seed_object, &seed)) return NULL;
   PyObject *owner = NULL;
   ita_kalman_result *filter = kalman_pointer (object, &owner);
   if (!filter) return NULL;
@@ -365,14 +296,9 @@ py_kalman_sample (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_rng_seed (&rng, seed);
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_kalman_sample (filter, (size_t)draws, &rng, &draws_result);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    Py_DECREF (owner);
-    ita_py_raise (module, status, NULL);
-    return NULL;
-  }
-  PyObject *result =
-      itapy_tensor (module, draws_result->data, 3, (size_t[]){(size_t)draws, filter->steps, filter->states});
+  Py_END_ALLOW_THREADS PyObject *result = NULL;
+  if (itapy_status (module, status, NULL, NULL))
+    result = itapy_tensor (module, draws_result->data, 3, (size_t[]){(size_t)draws, filter->steps, filter->states});
   Py_DECREF (owner);
   ita_matrix_free (draws_result);
   return result;
@@ -386,11 +312,11 @@ static const char *const bayes_names[] = {
 
 /* Parse the common Gibbs schedule and priors without converting model semantics. */
 static int
-bayes_options (PyObject *dictionary, ita_bayes_options *options, int check_keys)
+bayes_options (PyObject *dictionary, ita_bayes_options *options)
 {
-  return (!check_keys || model_keys (dictionary, bayes_names)) && model_size (dictionary, "warmup", &options->warmup) &&
-         model_size (dictionary, "samples", &options->samples) && model_size (dictionary, "thin", &options->thin) &&
-         model_size (dictionary, "chains", &options->chains) && model_seed (dictionary, "seed", &options->seed) &&
+  return model_keys (dictionary, bayes_names) && itapy_size (dictionary, "warmup", &options->warmup) &&
+         itapy_size (dictionary, "samples", &options->samples) && itapy_size (dictionary, "thin", &options->thin) &&
+         itapy_size (dictionary, "chains", &options->chains) && seed_value (model_option (dictionary, "seed"), &options->seed) &&
          model_double (dictionary, "rate_a", &options->rate_a) &&
          model_double (dictionary, "rate_s", &options->rate_s) &&
          model_double (dictionary, "noise_shape", &options->noise_shape) &&
@@ -430,46 +356,41 @@ py_bayes_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *x_object, *reference_object = Py_None, *initial_object = Py_None;
   PyObject *options_object = Py_None, *result = NULL;
   Py_ssize_t components;
-  double *x = NULL, *references = NULL, *initial = NULL;
-  size_t n, p, fixed_count = 0, reference_cols;
+  itapy_input x = {0}, references = {0}, initial = {0};
   ita_bayes_result *posterior = NULL;
   ita_bayes_options options = ita_bayes_options_default ();
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|OOO:bayes_fit", keywords, &x_object, &components,
                                     &reference_object, &initial_object, &options_object) ||
-      !bayes_options (options_object, &options, 1))
+      !bayes_options (options_object, &options))
     return NULL;
   if (components <= 0) { PyErr_SetString (PyExc_ValueError, "components must be positive"); return NULL; }
   size_t k = (size_t)components;
-  if (!ita_py_array (x_object, &x, &n, &p)) goto done;
+  if (!itapy_input_get (x_object, &x, "x")) goto done;
+  size_t n = x.rows, p = x.cols;
   if (k > SIZE_MAX / p) { PyErr_SetString (PyExc_OverflowError, "component dimensions overflow"); goto done; }
-  if (reference_object != Py_None) {
-    if (!ita_py_array (reference_object, &references, &fixed_count, &reference_cols)) goto done;
-    if (reference_cols != p || fixed_count > k) {
-      PyErr_SetString (PyExc_ValueError, "references must have at most components rows and x.cols columns");
-      goto done;
-    }
+  if (!itapy_optional_input (reference_object, &references, "references")) goto done;
+  if (references.data && (references.cols != p || references.rows > k)) {
+    PyErr_SetString (PyExc_ValueError, "references must have at most components rows and x.cols columns");
+    goto done;
   }
   if (!model_array (initial_object, k * p, &initial, "initial_s")) goto done;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_bayes_fit (x, n, p, k, references, fixed_count, initial, &options, &posterior);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    ita_py_raise (module, status, NULL);
-    goto done;
-  }
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_bayes_fit (x.data, n, p, k, references.data, references.rows, initial.data, &options, &posterior);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   size_t chains = posterior->chains, samples = posterior->samples;
   result = PyDict_New ();
   if (!result || !model_tensor (module, result, "a", posterior->a, 4, (size_t[]){chains, samples, n, k}) ||
       !model_tensor (module, result, "s", posterior->s, 4, (size_t[]){chains, samples, k, p}) ||
       !model_tensor (module, result, "baseline", posterior->baseline, 4, (size_t[]){chains, samples, n, p}) ||
       !model_matrix (module, result, "noise_variance", posterior->noise_variance, chains, samples) ||
-      !model_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps)))
+      !itapy_dict_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps)))
     Py_CLEAR (result);
 done:
   ita_bayes_result_free (posterior);
-  free (x);
-  free (references);
-  free (initial);
+  itapy_input_clear (&x);
+  itapy_input_clear (&references);
+  itapy_input_clear (&initial);
   return result;
 }
 
@@ -477,20 +398,19 @@ done:
 static PyObject *
 py_bayes_diagnose (PyObject *module, PyObject *object)
 {
-  double *values = NULL;
-  size_t chains, samples;
-  if (!ita_py_array (object, &values, &chains, &samples)) return NULL;
+  itapy_input values = {0};
+  if (!itapy_input_get (object, &values, "values")) return NULL;
   ita_chain_diagnostic diagnostic = {0};
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_bayes_diagnose (values, chains, samples, &diagnostic);
-  Py_END_ALLOW_THREADS free (values);
+  Py_BEGIN_ALLOW_THREADS status = ita_bayes_diagnose (values.data, values.rows, values.cols, &diagnostic);
+  Py_END_ALLOW_THREADS itapy_input_clear (&values);
   PyObject *result = Py_BuildValue ("{s:d,s:d,s:d,s:d,s:d,s:n}", "mean", diagnostic.mean, "standard_deviation",
                                     diagnostic.standard_deviation, "split_rhat", diagnostic.split_rhat,
                                     "effective_sample_size", diagnostic.effective_sample_size, "monte_carlo_se",
                                     diagnostic.monte_carlo_se, "used_samples", (Py_ssize_t)diagnostic.used_samples);
   if (!result) return NULL;
   if (status != ITA_OK) {
-    ita_py_raise (module, status, status == ITA_NUMERIC ? result : NULL);
+    itapy_status (module, status, status == ITA_NUMERIC ? result : NULL, NULL);
     Py_DECREF (result);
     return NULL;
   }
@@ -516,9 +436,9 @@ smooth_options (PyObject *dictionary, ita_bayes_smooth_options *options)
   return model_double (dictionary, "lambda", &options->lambda) && model_double (dictionary, "ridge", &options->ridge) &&
          model_double (dictionary, "variance", &options->variance) &&
          model_double (dictionary, "asymmetry", &options->asymmetry) &&
-         model_size (dictionary, "warmup", &options->warmup) && model_size (dictionary, "samples", &options->samples) &&
-         model_size (dictionary, "thin", &options->thin) && model_size (dictionary, "chains", &options->chains) &&
-         model_seed (dictionary, "seed", &options->seed);
+         itapy_size (dictionary, "warmup", &options->warmup) && itapy_size (dictionary, "samples", &options->samples) &&
+         itapy_size (dictionary, "thin", &options->thin) && itapy_size (dictionary, "chains", &options->chains) &&
+         seed_value (model_option (dictionary, "seed"), &options->seed);
 }
 
 /* Return a new smooth-model defaults dictionary on each call. */
@@ -541,34 +461,29 @@ py_bayes_smooth (PyObject *module, PyObject *args, PyObject *kwargs)
   static char *keywords[] = {"x", "axis", "prior_mean", "options", NULL};
   PyObject *object, *axis_object = Py_None, *mean_object = Py_None, *options_object = Py_None;
   PyObject *result = NULL;
-  double *x = NULL, *axis = NULL, *mean = NULL;
-  size_t rows, cols;
+  itapy_input x = {0}, axis = {0}, mean = {0};
   ita_bayes_smooth_result *posterior = NULL;
   ita_bayes_smooth_options options = ita_bayes_smooth_default ();
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OOO:bayes_smooth", keywords, &object, &axis_object, &mean_object,
                                     &options_object) ||
-      !smooth_options (options_object, &options) || !ita_py_array (object, &x, &rows, &cols))
+      !smooth_options (options_object, &options) || !itapy_input_get (object, &x, "x"))
     return NULL;
-  if (!model_array (axis_object, cols, &axis, "axis") || !model_array (mean_object, rows * cols, &mean, "prior_mean"))
+  if (!model_array (axis_object, x.cols, &axis, "axis") || !model_array (mean_object, x.count, &mean, "prior_mean"))
     goto done;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_bayes_smooth (x, rows, cols, axis, mean, &options, &posterior);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    ita_py_raise (module, status, NULL);
-    goto done;
-  }
+  Py_BEGIN_ALLOW_THREADS status = ita_bayes_smooth (x.data, x.rows, x.cols, axis.data, mean.data, &options, &posterior);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   result = PyDict_New ();
   if (!result ||
       !model_tensor (module, result, "draws", posterior->draws, 4,
-                     (size_t[]){posterior->chains, posterior->samples, rows, cols}) ||
-      !model_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps)))
+                     (size_t[]){posterior->chains, posterior->samples, x.rows, x.cols}) ||
+      !itapy_dict_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps)))
     Py_CLEAR (result);
 done:
   ita_bayes_smooth_free (posterior);
-  free (x);
-  free (axis);
-  free (mean);
+  itapy_input_clear (&x);
+  itapy_input_clear (&axis);
+  itapy_input_clear (&mean);
   return result;
 }
 
@@ -582,7 +497,7 @@ extended_options (PyObject *dictionary, ita_bayes_extended_options *options)
      active. */
   PyObject *sampler = model_option (dictionary, "sampler");
   Py_XINCREF (sampler);
-  int valid_sampler = bayes_options (sampler, &options->sampler, 1);
+  int valid_sampler = bayes_options (sampler, &options->sampler);
   Py_XDECREF (sampler);
   return valid_sampler && model_double (dictionary, "reference_variance", &options->reference_variance) &&
          model_double (dictionary, "group_variance", &options->group_variance) &&
@@ -607,7 +522,7 @@ py_bayes_extended_options_default (PyObject *module, PyObject *unused)
   ita_bayes_extended_options options = ita_bayes_extended_options_default ();
   PyObject *result = Py_BuildValue ("{s:d,s:d,s:d}", "reference_variance", options.reference_variance, "group_variance",
                                     options.group_variance, "student_df", options.student_df);
-  if (result && !model_set (result, "sampler", bayes_options_dict (&options.sampler))) Py_CLEAR (result);
+  if (result && !itapy_dict_set (result, "sampler", bayes_options_dict (&options.sampler))) Py_CLEAR (result);
   return result;
 }
 
@@ -619,9 +534,8 @@ py_bayes_extended_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   PyObject *object, *reference_object, *ids_object = Py_None, *fixed_object = Py_None;
   PyObject *options_object = Py_None, *result = NULL;
   Py_ssize_t groups_arg = 1, fixed_arg = 0;
-  double *x = NULL, *references = NULL, *id_values = NULL, *fixed_a = NULL;
+  itapy_input x = {0}, references = {0}, id_values = {0}, fixed_a = {0};
   size_t *ids = NULL;
-  size_t n, p, k, reference_cols;
   ita_bayes_extended_result *posterior = NULL;
   ita_bayes_extended_options options = ita_bayes_extended_options_default ();
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|OnnOO:bayes_extended_fit", keywords, &object, &reference_object,
@@ -632,34 +546,31 @@ py_bayes_extended_fit (PyObject *module, PyObject *args, PyObject *kwargs)
     PyErr_SetString (PyExc_ValueError, "groups must be positive and fixed_count nonnegative");
     return NULL;
   }
-  if (!ita_py_array (object, &x, &n, &p) || !ita_py_array (reference_object, &references, &k, &reference_cols))
+  if (!itapy_input_get (object, &x, "x") || !itapy_input_get (reference_object, &references, "reference_mean"))
     goto done;
-  if (reference_cols != p || (size_t)fixed_arg > k || k > SIZE_MAX / n) {
+  size_t n = x.rows, p = x.cols, k = references.rows;
+  if (references.cols != p || (size_t)fixed_arg > k || k > SIZE_MAX / n) {
     PyErr_SetString (PyExc_ValueError, "reference_mean must be components by x.cols and fixed_count<=components");
     goto done;
   }
   if (!model_array (ids_object, n, &id_values, "group_ids") || !model_array (fixed_object, n * k, &fixed_a, "fixed_a"))
     goto done;
-  if (id_values) {
+  if (id_values.data) {
     ids = malloc (n * sizeof (*ids));
     if (!ids) { PyErr_NoMemory (); goto done; }
     for (size_t i = 0; i < n; ++i) {
-      if (!isfinite (id_values[i]) || id_values[i] < 0 || id_values[i] >= (double)groups_arg ||
-          floor (id_values[i]) != id_values[i]) {
+      double value = id_values.data[i];
+      if (!isfinite (value) || value < 0 || value >= (double)groups_arg || floor (value) != value) {
         PyErr_SetString (PyExc_ValueError, "group_ids must be integers in [0,groups)");
         goto done;
       }
-      ids[i] = (size_t)id_values[i];
+      ids[i] = (size_t)value;
     }
   }
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_bayes_extended_fit (x, n, p, k, ids, (size_t)groups_arg, references,
-                                                          (size_t)fixed_arg, fixed_a, &options, &posterior);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    ita_py_raise (module, status, NULL);
-    goto done;
-  }
+  Py_BEGIN_ALLOW_THREADS status = ita_bayes_extended_fit (x.data, n, p, k, ids, (size_t)groups_arg, references.data,
+                                                          (size_t)fixed_arg, fixed_a.data, &options, &posterior);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
   size_t chains = posterior->chains, samples = posterior->samples;
   result = PyDict_New ();
   if (!result || !model_tensor (module, result, "a", posterior->a, 4, (size_t[]){chains, samples, n, k}) ||
@@ -670,8 +581,8 @@ py_bayes_extended_fit (PyObject *module, PyObject *args, PyObject *kwargs)
       !model_tensor (module, result, "baseline", posterior->baseline, 4, (size_t[]){chains, samples, n, p}) ||
       !model_matrix (module, result, "noise_variance", posterior->noise_variance, chains, samples) ||
       !model_tensor (module, result, "precision", posterior->precision, 4, (size_t[]){chains, samples, n, p}) ||
-      !model_set (result, "student_df", PyFloat_FromDouble (posterior->student_df)) ||
-      !model_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps))) {
+      !itapy_dict_set (result, "student_df", PyFloat_FromDouble (posterior->student_df)) ||
+      !itapy_dict_set (result, "sweeps", PyLong_FromSize_t (posterior->sweeps))) {
     Py_CLEAR (result);
     goto done;
   }
@@ -682,17 +593,17 @@ py_bayes_extended_fit (PyObject *module, PyObject *args, PyObject *kwargs)
     if (!id) { Py_DECREF (group_tuple); Py_CLEAR (result); goto done; }
     PyTuple_SET_ITEM (group_tuple, (Py_ssize_t)i, id);
   }
-  if (!model_set (result, "group_ids", group_tuple)) { Py_CLEAR (result); goto done; }
+  if (!itapy_dict_set (result, "group_ids", group_tuple)) { Py_CLEAR (result); goto done; }
   PyObject *capsule = PyCapsule_New (posterior, "itauba.bayes_extended", extended_capsule_free);
   if (!capsule) { Py_CLEAR (result); goto done; }
   posterior = NULL;
-  if (!model_set (result, "_native", capsule)) Py_CLEAR (result);
+  if (!itapy_dict_set (result, "_native", capsule)) Py_CLEAR (result);
 done:
   ita_bayes_extended_result_free (posterior);
-  free (x);
-  free (references);
-  free (id_values);
-  free (fixed_a);
+  itapy_input_clear (&x);
+  itapy_input_clear (&references);
+  itapy_input_clear (&id_values);
+  itapy_input_clear (&fixed_a);
   free (ids);
   return result;
 }
@@ -714,27 +625,14 @@ py_bayes_extended_predict (PyObject *module, PyObject *args, PyObject *kwargs)
   /* Seed conversion can invoke __index__ and remove the dictionary's owner. */
   Py_INCREF (capsule);
   uint64_t seed = 1;
-  if (seed_object) {
-    PyObject *index = PyNumber_Index (seed_object);
-    if (!index) { Py_DECREF (capsule); return NULL; }
-    unsigned long long value = PyLong_AsUnsignedLongLong (index);
-    Py_DECREF (index);
-    if (PyErr_Occurred ()) { Py_DECREF (capsule); return NULL; }
-    seed = (uint64_t)value;
-  }
+  if (!seed_value (seed_object, &seed)) { Py_DECREF (capsule); return NULL; }
   ita_matrix *prediction = NULL;
   ita_status status;
-  /* The retained capsule also survives concurrent key removal while C runs. */
   Py_BEGIN_ALLOW_THREADS status = ita_bayes_extended_predict (posterior, add_noise, seed, &prediction);
-  Py_END_ALLOW_THREADS if (status != ITA_OK)
-  {
-    Py_DECREF (capsule);
-    ita_py_raise (module, status, NULL);
-    return NULL;
-  }
-  PyObject *result =
-      itapy_tensor (module, prediction->data, 4,
-                    (size_t[]){posterior->chains, posterior->samples, posterior->observations, posterior->variables});
+  Py_END_ALLOW_THREADS PyObject *result = NULL;
+  if (itapy_status (module, status, NULL, NULL))
+    result = itapy_tensor (module, prediction->data, 4,
+                           (size_t[]){posterior->chains, posterior->samples, posterior->observations, posterior->variables});
   Py_DECREF (capsule);
   ita_matrix_free (prediction);
   return result;

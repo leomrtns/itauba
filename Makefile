@@ -12,6 +12,7 @@ CMAKE ?= cmake
 # Supply a checkout for offline builds; otherwise CMake updates from upstream.
 CURUPIXA_SOURCE_DIR ?=
 BUILD ?= build
+FOUNDATION_BUILD := $(BUILD)/foundation
 CORE_PREFIX := $(abspath $(BUILD)/foundation-installed)
 CORE_LIBRARY := $(CORE_PREFIX)/lib/libcurupixa_core.a
 CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include/curupixa -DITAUBA_WITH_BAYES=$(WITH_BAYES)
@@ -51,9 +52,12 @@ $(BUILD):
 # has no Python dependency; WITH_PYTHON=0 never requests Python development files.
 # Configure on each invocation so the cached source follows the upstream branch.
 $(CORE_LIBRARY): FORCE | $(BUILD)
-	$(CMAKE) -S . -B $(BUILD)/foundation -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DITAUBA_USE_SYSTEM_CURUPIXA=OFF -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' -DCMAKE_INSTALL_PREFIX='$(CORE_PREFIX)' -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_C_FLAGS='$(CFLAGS)'
-	$(CMAKE) --build $(BUILD)/foundation --target curupixa_core
-	$(CMAKE) --install $(if $(strip $(CURUPIXA_SOURCE_DIR)),$(BUILD)/foundation/curupixa,$(BUILD)/foundation/_deps/curupixa-build)
+	$(CMAKE) -S . -B $(FOUNDATION_BUILD) -DCMAKE_BUILD_TYPE=Release \
+		-DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF \
+		-DITAUBA_USE_SYSTEM_CURUPIXA=OFF -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' \
+		-DCMAKE_INSTALL_PREFIX='$(CORE_PREFIX)' -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_MESSAGE=LAZY -DCMAKE_C_FLAGS='$(CFLAGS)'
+	$(CMAKE) --build $(FOUNDATION_BUILD) --target curupixa_core
+	$(CMAKE) --install $(FOUNDATION_BUILD)/$(if $(strip $(CURUPIXA_SOURCE_DIR)),curupixa,_deps/curupixa-build)
 
 # Changing module selection in the same BUILD directory must replace the archive,
 # since ar otherwise retains members removed from its input list.
@@ -74,17 +78,17 @@ $(BUILD)/libitauba.so: $(OBJECTS) $(BUILD)/.module-config
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) $(LDLIBS) -o $@
 
-$(BUILD)/check_allocation: tests/check_allocation.c $(BUILD)/libitauba.a
-	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=free $(LDLIBS) -o $@
-
-$(BUILD)/check_allocation_extensions: tests/check_allocation_extensions.c $(BUILD)/libitauba.a
+$(ALLOCATION_CHECK): $(BUILD)/%: tests/%.c $(BUILD)/libitauba.a
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) $< $(BUILD)/libitauba.a $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=free $(LDLIBS) -o $@
 
 examples: $(EXAMPLES)
 
 # Link the same foundation just installed by the C build into the extension.
 python: $(CORE_LIBRARY)
-	$(CMAKE) -S . -B $(BUILD)/python-build -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=ON -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_SOURCE_DIR= -DITAUBA_USE_SYSTEM_CURUPIXA=ON -Dcurupixa_DIR='$(CORE_PREFIX)/lib/cmake/curupixa' -DPython3_EXECUTABLE='$(shell command -v $(PYTHON))'
+	$(CMAKE) -S . -B $(BUILD)/python-build -DCMAKE_BUILD_TYPE=Release \
+		-DITAUBA_BUILD_PYTHON=ON -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+		-DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_SOURCE_DIR= -DITAUBA_USE_SYSTEM_CURUPIXA=ON \
+		-Dcurupixa_DIR='$(CORE_PREFIX)/lib/cmake/curupixa' -DPython3_EXECUTABLE='$(shell command -v $(PYTHON))'
 	$(CMAKE) --build $(BUILD)/python-build --target _native
 
 $(BUILD)/itauba-%: examples/%.c examples/text_matrix.c examples/text_matrix.h $(BUILD)/libitauba.a
@@ -114,27 +118,23 @@ $(BUILD)/consumer-compatibility-reverse: tests/consumer_compatibility.c $(HEADER
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DITAUBA_COMPAT_REVERSE $< -o $@
 
 check-modules: $(BUILD)/consumer-signal $(BUILD)/consumer-metrics $(BUILD)/consumer-uncertainty $(BUILD)/consumer-compatibility $(BUILD)/consumer-compatibility-reverse
-	$(BUILD)/consumer-signal
-	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-signal
-	$(BUILD)/consumer-metrics
-	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-metrics
-	$(BUILD)/consumer-uncertainty
-	sh tests/check_minimal_symbols.sh $(BUILD)/consumer-uncertainty
-	$(BUILD)/consumer-compatibility
-	$(BUILD)/consumer-compatibility-reverse
+	@set -e; for consumer in $^; do "$$consumer"; done
+	@set -e; for consumer in $(filter-out $(BUILD)/consumer-compatibility%,$^); do \
+		$(CMAKE) -DCONSUMER="$$consumer" -P cmake/check_minimal_symbols.cmake; done
 
 # Optional maintainer check; ordinary library builds/C tests need no Python.
 check-docs:
-	python3 tests/check_api_docs.py
-	python3 tools/module_map.py
-	python3 tools/test_module_map_paths.py
+	$(PYTHON) tests/check_api_docs.py
+	$(PYTHON) tools/module_map.py
+	$(PYTHON) tools/test_module_map_paths.py
 
-check-python: $(BUILD)/libitauba.so
 ifeq ($(WITH_BAYES),0)
+check-python:
 	@echo 'The complete Python reference suite requires WITH_BAYES=1; use make check for the selected deterministic modules.'
 else
-	python3 tests/reference_checks.py $(abspath $(BUILD)/libitauba.so)
-	$(if $(wildcard tests/extension_checks.py),python3 tests/extension_checks.py $(abspath $(BUILD)/libitauba.so),@echo 'No extension reference suite present')
+check-python: $(BUILD)/libitauba.so
+	$(PYTHON) tests/reference_checks.py $(abspath $(BUILD)/libitauba.so)
+	$(PYTHON) tests/extension_checks.py $(abspath $(BUILD)/libitauba.so)
 endif
 
 install: all
@@ -154,8 +154,7 @@ install: all
 	install -m 644 README.md $(DESTDIR)$(PREFIX)/share/doc/itauba/README-project.md
 	cd docs && find . -type f \( -name '*.md' -o -name '*.html' -o -name '*.css' -o -name '*.png' -o -name '*.py' -o -name '*.c' -o -name '.nojekyll' \) \
 		-exec sh -c 'target=$$1; shift; for source do dest="$$target/$$source"; install -d "$${dest%/*}" && install -m 644 "$$source" "$$dest" || exit; done' sh '$(abspath $(DESTDIR)$(PREFIX))/share/doc/itauba' {} +
-	sed 's|@PREFIX@|$(PREFIX)|g' itauba.pc.in > $(BUILD)/itauba.pc
-	install -m 644 $(BUILD)/itauba.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/
+	install -m 644 $(FOUNDATION_BUILD)/itauba.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/
 	$(if $(filter 1,$(WITH_PYTHON)),DESTDIR='$(DESTDIR)' $(CMAKE) --install $(BUILD)/python-build --prefix '$(PREFIX)',@echo 'C-only installation selected')
 
 check-install: all
@@ -169,4 +168,4 @@ sanitize:
 	$(MAKE) BUILD=$(BUILD)/sanitize WITH_PYTHON=0 CFLAGS='-O1 -g -std=c99 -Wall -Wextra -Wpedantic -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer' LDFLAGS='-fsanitize=address,undefined' check
 
 clean:
-	$(RM) $(OBJECTS) $(BUILD)/libitauba.a $(BUILD)/libitauba.so $(TESTS) $(EXAMPLES) $(BUILD)/check_allocation $(BUILD)/consumer $(BUILD)/consumer-cpp $(BUILD)/consumer-signal $(BUILD)/itauba.pc $(BUILD)/.module-config
+	$(RM) $(OBJECTS) $(BUILD)/libitauba.a $(BUILD)/libitauba.so $(TESTS) $(EXAMPLES) $(ALLOCATION_CHECK) $(BUILD)/consumer $(BUILD)/consumer-cpp $(BUILD)/consumer-signal $(BUILD)/.module-config

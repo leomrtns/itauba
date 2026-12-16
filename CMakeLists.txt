@@ -2,13 +2,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(itauba VERSION 0.1.0 LANGUAGES C)
 include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
-  set(itauba_top_level ON)
-else()
-  set(itauba_top_level OFF)
-endif()
-option(ITAUBA_INSTALL "Generate installation rules" ${itauba_top_level})
+option(ITAUBA_INSTALL "Generate installation rules" ${PROJECT_IS_TOP_LEVEL})
 option(BUILD_SHARED_LIBS "Build a shared rather than static library" OFF)
 if(SKBUILD AND BUILD_SHARED_LIBS)
   message(FATAL_ERROR "Python wheels require static native dependencies; use BUILD_SHARED_LIBS=OFF or a normal CMake prefix build for shared libraries")
@@ -88,13 +82,11 @@ if(ITAUBA_BUILD_PYTHON)
   Python3_add_library(_native MODULE WITH_SOABI
     python/itauba/_native.c python/itauba/_signal.c
     python/itauba/_analysis.c python/itauba/_models.c)
-  target_include_directories(_native PRIVATE python/itauba)
   target_link_libraries(_native PRIVATE itauba::itauba)
   target_compile_definitions(_native PRIVATE ITAUBA_WITH_BAYES=$<BOOL:${ITAUBA_WITH_BAYES}>)
   set_target_properties(_native PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba")
-  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/itauba")
   configure_file(python/itauba/__init__.py "${CMAKE_CURRENT_BINARY_DIR}/python/itauba/__init__.py" COPYONLY)
   if(SKBUILD)
     set(ITAUBA_PYTHON_INSTALL_DIR itauba)
@@ -109,14 +101,12 @@ if(ITAUBA_BUILD_PYTHON)
     set_property(TARGET _native PROPERTY INSTALL_RPATH "@loader_path/${itauba_python_lib_relative}")
   elseif(UNIX)
     set_property(TARGET _native PROPERTY INSTALL_RPATH "$ORIGIN/${itauba_python_lib_relative}")
-  elseif(WIN32)
+  elseif(WIN32 AND ITAUBA_INSTALL)
     # Windows resolves extension DLL dependencies beside the extension itself.
     foreach(native_dependency itauba curupixa::core)
       get_target_property(native_dependency_type ${native_dependency} TYPE)
       if(native_dependency_type STREQUAL "SHARED_LIBRARY")
-        if(ITAUBA_INSTALL)
-          install(FILES $<TARGET_FILE:${native_dependency}> DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
-        endif()
+        install(FILES $<TARGET_FILE:${native_dependency}> DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
       endif()
     endforeach()
   endif()
@@ -195,7 +185,9 @@ if(BUILD_TESTING)
   itauba_test(consumer_compatibility tests/consumer_compatibility.c)
   itauba_test(consumer_compatibility_reverse tests/consumer_compatibility.c)
   target_compile_definitions(consumer_compatibility_reverse PRIVATE ITAUBA_COMPAT_REVERSE)
-  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(NOT ITAUBA_BUILD_PYTHON)
+    find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+  endif()
   if(Python3_Interpreter_FOUND)
     add_test(NAME public_api_documentation
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_api_docs.py")
@@ -242,27 +234,23 @@ if(BUILD_TESTING)
       target_link_options(${allocation_name} PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=free)
     endforeach()
   endif()
-  if(NOT BUILD_SHARED_LIBS AND NOT ITAUBA_SANITIZE)
-    find_program(ITAUBA_NM nm)
-    if(ITAUBA_NM)
-      foreach(minimal_consumer consumer_signal consumer_metrics consumer_uncertainty)
-        add_test(NAME ${minimal_consumer}_has_no_unrelated_symbols COMMAND ${CMAKE_COMMAND}
-          -DNM=${ITAUBA_NM} -DCONSUMER=$<TARGET_FILE:${minimal_consumer}>
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_minimal_symbols.cmake")
-      endforeach()
-    endif()
-  endif()
-  if(ITAUBA_BUILD_PYTHON AND NOT WIN32)
-    find_program(ITAUBA_NM nm)
-    if(ITAUBA_NM)
-      add_test(NAME python_has_no_tree_symbols COMMAND ${CMAKE_COMMAND}
-        -DNM=${ITAUBA_NM} -DCONSUMER=$<TARGET_FILE:_native> -DPYTHON_EXTENSION=ON
+  find_program(ITAUBA_NM nm)
+  if(ITAUBA_NM AND NOT BUILD_SHARED_LIBS AND NOT ITAUBA_SANITIZE)
+    foreach(minimal_consumer consumer_signal consumer_metrics consumer_uncertainty)
+      add_test(NAME ${minimal_consumer}_has_no_unrelated_symbols COMMAND ${CMAKE_COMMAND}
+        -DNM=${ITAUBA_NM} -DCONSUMER=$<TARGET_FILE:${minimal_consumer}>
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_minimal_symbols.cmake")
-    endif()
+    endforeach()
+  endif()
+  if(ITAUBA_NM AND ITAUBA_BUILD_PYTHON AND NOT WIN32)
+    add_test(NAME python_has_no_tree_symbols COMMAND ${CMAKE_COMMAND}
+      -DNM=${ITAUBA_NM} -DCONSUMER=$<TARGET_FILE:_native> -DPYTHON_EXTENSION=ON
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_minimal_symbols.cmake")
   endif()
 endif()
 
 if(ITAUBA_INSTALL)
+include(CMakePackageConfigHelpers)
 install(TARGETS itauba EXPORT itaubaTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -281,6 +269,8 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/itaubaConfigVersio
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/itaubaConfig.cmake"
   "${CMAKE_CURRENT_BINARY_DIR}/itaubaConfigVersion.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/itauba)
+file(RELATIVE_PATH itauba_pc_prefix "${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig" "${CMAKE_INSTALL_PREFIX}")
+file(RELATIVE_PATH itauba_pc_include "${CMAKE_INSTALL_PREFIX}" "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
 configure_file(cmake/itauba.pc.in "${CMAKE_CURRENT_BINARY_DIR}/itauba.pc" @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/itauba.pc" DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 endif()

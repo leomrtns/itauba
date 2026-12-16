@@ -1,8 +1,15 @@
 # Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT
-# Check actual linked symbols, rather than infer independence from includes.
+# Inspect the linked symbols of a minimal consumer or the Python extension.
+if(NOT NM)
+  find_program(NM nm)
+endif()
+if(NOT NM)
+  message(STATUS "nm unavailable. Skipping linked-symbol inspection.")
+  return()
+endif()
 execute_process(COMMAND "${NM}" "${CONSUMER}" RESULT_VARIABLE status OUTPUT_VARIABLE symbols ERROR_VARIABLE error)
 if(NOT status EQUAL 0)
-  message(FATAL_ERROR "Cannot inspect static consumer: ${error}")
+  message(FATAL_ERROR "Cannot inspect ${CONSUMER}: ${error}")
 endif()
 if(PYTHON_EXTENSION)
   if(symbols MATCHES "[ \t][A-Za-z?][ \t]+_?crpx_(tree|topology|reconcil|bipartition|paralog)")

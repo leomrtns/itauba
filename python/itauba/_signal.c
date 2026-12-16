@@ -59,14 +59,6 @@ signal_control (PyObject *options, ita_control *control)
   return valid;
 }
 
-/* Transfer an allocated matrix only after checking the numerical return status. */
-static PyObject *
-signal_result (PyObject *module, ita_status status, ita_matrix *matrix)
-{
-  if (!itapy_status (module, status, NULL, NULL)) { ita_matrix_free (matrix); return NULL; }
-  return itapy_matrix (module, matrix);
-}
-
 /* Per-row iterative calls retain arrays and stopping reports in limit exceptions. */
 static PyObject *
 signal_reported_result (PyObject *module, ita_status status, ita_matrix *matrix, const ita_report *reports, size_t rows)
@@ -107,7 +99,7 @@ py_normalise (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_BEGIN_ALLOW_THREADS status = ita_normalise (x.data, x.rows, x.cols, (ita_normalisation)method, axis.data, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -124,7 +116,7 @@ py_difference (PyObject *module, PyObject *object)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_difference (x.data, x.rows, x.cols, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 }
 
 /* Linear interpolation takes explicit source and destination coordinates. */
@@ -145,7 +137,7 @@ py_resample (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   itapy_input_clear (&new_axis);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -175,7 +167,7 @@ py_savgol (PyObject *module, PyObject *args, PyObject *kwargs)
       ita_savgol (x.data, x.rows, x.cols, axis.data, (size_t)window, (size_t)order, (size_t)derivative, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -297,7 +289,7 @@ py_subtract_percentile (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_subtract_percentile (x.data, x.rows, x.cols, q, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 }
 
 /* EMSC validates both optional vectors before the C API can read their storage. */
@@ -321,7 +313,7 @@ py_emsc (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_END_ALLOW_THREADS itapy_input_clear (&x);
   itapy_input_clear (&axis);
   itapy_input_clear (&reference);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   itapy_input_clear (&x);
   itapy_input_clear (&axis);
@@ -412,7 +404,7 @@ py_local_background (PyObject *module, PyObject *args, PyObject *kwargs)
   itapy_input_clear (&x);
   itapy_input_clear (&neighbours);
   itapy_input_clear (&weights);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   free (indices);
   itapy_input_clear (&x);
@@ -461,7 +453,7 @@ py_local_background_coords (PyObject *module, PyObject *args, PyObject *kwargs)
   itapy_input_clear (&x);
   itapy_input_clear (&coordinates);
   itapy_input_clear (&background);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 fail:
   free (mask);
   itapy_input_clear (&x);
@@ -576,7 +568,7 @@ py_spline_evaluate (PyObject *module, PyObject *args, PyObject *kwargs)
   Py_BEGIN_ALLOW_THREADS status = ita_spline_evaluate (spline, axis.data, axis.count, (size_t)derivative, &out);
   Py_END_ALLOW_THREADS Py_DECREF (capsule);
   itapy_input_clear (&axis);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 }
 
 /* Convenience smoothing discards the reusable model after copying fitted values. */
@@ -601,7 +593,7 @@ py_spline_penalty (PyObject *module, PyObject *object)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_spline_penalty (axis.data, axis.count, &out);
   Py_END_ALLOW_THREADS itapy_input_clear (&axis);
-  return signal_result (module, status, out);
+  return itapy_matrix_result (module, status, out);
 }
 
 /* General pivoted QR exposes the same full-column-rank solve as the C interface. */
