@@ -20,11 +20,26 @@ jobs:
       - run: cmake --build build/cmake-no-bayes --parallel 2
       - run: ctest --test-dir build/cmake-no-bayes --output-on-failure
       - run: PYTHONPATH=build/cmake-no-bayes/python python -c "import itauba; assert hasattr(itauba, 'kalman_filter'); assert not hasattr(itauba, 'bayes_fit')"
-      # Exercise relative loader paths as well as the self-contained wheel route.
-      - run: cmake -S . -B build/shared-python -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/build/shared-prefix
-      - run: cmake --build build/shared-python --parallel 2
-      - run: cmake --install build/shared-python
-      - run: python -c "import glob, sys; sys.path.insert(0, glob.glob('build/shared-prefix/lib/python*/site-packages')[0]); import itauba"
+      - name: Build a shared Python installation from an existing Curupixa checkout
+        run: |
+          source_dir="$PWD/build/cmake/_deps/curupixa-src"
+          cmake -S . -B build/shared-python -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DITAUBA_BUILD_EXAMPLES=OFF \
+            -DFETCHCONTENT_SOURCE_DIR_CURUPIXA="$source_dir" -DCMAKE_INSTALL_PREFIX="$PWD/build/shared-prefix" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build build/shared-python --parallel 2
+          cmake --install build/shared-python
+          test -z "$(git -C "$source_dir" status --porcelain)"
+          python -c "import glob, sys; sys.path.insert(0, glob.glob('build/shared-prefix/lib/python*/site-packages')[0]); import itauba"
+      - name: Build and test against the installed Curupixa core
+        run: |
+          cmake -S . -B build/cmake-system -DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH="$PWD/build/shared-prefix" \
+            -DBUILD_SHARED_LIBS=ON -DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/cmake-system --target test_model --parallel 2
+          ctest --test-dir build/cmake-system -R '^test_model$' --output-on-failure
+          cmake --install build/cmake-system --prefix "$PWD/build/system-prefix"
+          cmake -S tests/cmake_consumer -B build/system-consumer \
+            -DCMAKE_PREFIX_PATH="$PWD/build/system-prefix;$PWD/build/shared-prefix"
+          cmake --build build/system-consumer --parallel 2
+          ctest --test-dir build/system-consumer --output-on-failure
   windows:
     runs-on: windows-latest
     steps:

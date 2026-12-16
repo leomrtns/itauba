@@ -10,7 +10,7 @@ WITH_PYTHON ?= 1
 PYTHON ?= python3
 CMAKE ?= cmake
 # Supply a checkout for offline builds; otherwise CMake updates from upstream.
-CURUPIXA_SOURCE_DIR ?=
+FETCHCONTENT_SOURCE_DIR_CURUPIXA ?=
 BUILD ?= build
 FOUNDATION_BUILD := $(BUILD)/foundation
 CORE_PREFIX := $(abspath $(BUILD)/foundation-installed)
@@ -54,10 +54,10 @@ $(BUILD):
 $(CORE_LIBRARY): FORCE | $(BUILD)
 	$(CMAKE) -S . -B $(FOUNDATION_BUILD) -DCMAKE_BUILD_TYPE=Release \
 		-DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF \
-		-DITAUBA_USE_SYSTEM_CURUPIXA=OFF -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' \
+		-DCURUPIXA_USE_SYSTEM=OFF -DFETCHCONTENT_SOURCE_DIR_CURUPIXA='$(FETCHCONTENT_SOURCE_DIR_CURUPIXA)' \
 		-DCMAKE_INSTALL_PREFIX='$(CORE_PREFIX)' -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_MESSAGE=LAZY -DCMAKE_C_FLAGS='$(CFLAGS)'
 	$(CMAKE) --build $(FOUNDATION_BUILD) --target curupixa_core
-	$(CMAKE) --install $(FOUNDATION_BUILD)/$(if $(strip $(CURUPIXA_SOURCE_DIR)),curupixa,_deps/curupixa-build)
+	$(CMAKE) --install $(FOUNDATION_BUILD)/_deps/curupixa-build
 
 # Changing module selection in the same BUILD directory must replace the archive,
 # since ar otherwise retains members removed from its input list.
@@ -87,7 +87,7 @@ examples: $(EXAMPLES)
 python: $(CORE_LIBRARY)
 	$(CMAKE) -S . -B $(BUILD)/python-build -DCMAKE_BUILD_TYPE=Release \
 		-DITAUBA_BUILD_PYTHON=ON -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
-		-DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_SOURCE_DIR= -DITAUBA_USE_SYSTEM_CURUPIXA=ON \
+		-DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_USE_SYSTEM=ON -DFETCHCONTENT_SOURCE_DIR_CURUPIXA= \
 		-Dcurupixa_DIR='$(CORE_PREFIX)/lib/cmake/curupixa' -DPython3_EXECUTABLE='$(shell command -v $(PYTHON))'
 	$(CMAKE) --build $(BUILD)/python-build --target _native
 

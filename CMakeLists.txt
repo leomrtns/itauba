@@ -9,36 +9,34 @@ if(SKBUILD AND BUILD_SHARED_LIBS)
 endif()
 option(ITAUBA_WITH_BAYES "Build Bayesian sampling modules" ON)
 option(ITAUBA_BUILD_PYTHON "Build the native CPython package alongside the C library" ON)
-set(CURUPIXA_SOURCE_DIR "" CACHE PATH "Existing Curupixa checkout, for offline or coordinated development")
-option(ITAUBA_USE_SYSTEM_CURUPIXA "Use an installed Curupixa core instead of updating from upstream" OFF)
+option(CURUPIXA_USE_SYSTEM "Use an installed Curupixa package" OFF)
 
 # Only the portable numerical foundation is a dependency. Configure from the
 # upstream branch by default. Explicit source overrides use the checkout as-is.
 if(TARGET curupixa::core)
   # A parent project may already use full Curupixa. Reuse its core target
   # without changing any of the parent's domain-layer build options.
-elseif(ITAUBA_USE_SYSTEM_CURUPIXA AND NOT CURUPIXA_SOURCE_DIR)
+elseif(CURUPIXA_USE_SYSTEM)
+  if(FETCHCONTENT_SOURCE_DIR_CURUPIXA)
+    message(FATAL_ERROR "Choose CURUPIXA_USE_SYSTEM or FETCHCONTENT_SOURCE_DIR_CURUPIXA.")
+  endif()
   # Wheels ship the archive, headers and notices of their static foundation.
   if(SKBUILD)
-    message(FATAL_ERROR "Python wheels build Curupixa from source. Use CURUPIXA_SOURCE_DIR for a local checkout.")
+    message(FATAL_ERROR "Python wheels build Curupixa from source. Use FETCHCONTENT_SOURCE_DIR_CURUPIXA for a local checkout.")
   endif()
   find_package(curupixa 0.2.1 CONFIG REQUIRED COMPONENTS core)
 else()
-  set(CURUPIXA_BUILD_PHYLOGENETICS OFF CACHE BOOL "" FORCE)
-  set(CURUPIXA_BUILD_GENE_SPECIES OFF CACHE BOOL "" FORCE)
-  set(CURUPIXA_BUILD_INFERENCE OFF CACHE BOOL "" FORCE)
-  set(CURUPIXA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
-  if(CURUPIXA_SOURCE_DIR)
-    add_subdirectory("${CURUPIXA_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/curupixa")
-  else()
-    include(FetchContent)
-    FetchContent_Declare(curupixa
-      GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
-      GIT_TAG origin/main
-      GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(curupixa)
-  endif()
+  set(CURUPIXA_BUILD_PHYLOGENETICS OFF)
+  set(CURUPIXA_BUILD_GENE_SPECIES OFF)
+  set(CURUPIXA_BUILD_INFERENCE OFF)
+  set(CURUPIXA_BUILD_TESTS OFF)
+  set(CURUPIXA_INSTALL ${ITAUBA_INSTALL})
+  include(FetchContent)
+  FetchContent_Declare(curupixa
+    GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
+    GIT_TAG origin/main
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(curupixa)
 endif()
 if(WIN32)
   set(itauba_examples_default OFF)
@@ -67,6 +65,12 @@ target_include_directories(itauba PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(itauba PUBLIC curupixa::core)
+get_target_property(itauba_external_core curupixa::core IMPORTED)
+get_target_property(itauba_core_type curupixa::core TYPE)
+if(UNIX AND itauba_external_core AND itauba_core_type STREQUAL "SHARED_LIBRARY")
+  # The selected package can live in a different prefix from Itauba.
+  set_property(TARGET itauba APPEND PROPERTY INSTALL_RPATH "$<TARGET_FILE_DIR:curupixa::core>")
+endif()
 if(UNIX)
   target_link_libraries(itauba PUBLIC m)
   set(ITAUBA_PC_LIBM "-lm")
@@ -74,9 +78,8 @@ else()
   set(ITAUBA_PC_LIBM "")
 endif()
 
-# The extension uses the same public C API as any downstream application. Static
-# dependencies make wheels self-contained; system shared builds use relative
-# loader paths so installed Python does not require LD_LIBRARY_PATH changes.
+# The extension uses the same C API as other consumers. Wheels use static
+# dependencies. Shared builds use relative loader paths for bundled libraries.
 if(ITAUBA_BUILD_PYTHON)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
   Python3_add_library(_native MODULE WITH_SOABI
@@ -109,6 +112,9 @@ if(ITAUBA_BUILD_PYTHON)
         install(FILES $<TARGET_FILE:${native_dependency}> DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}")
       endif()
     endforeach()
+  endif()
+  if(UNIX AND itauba_external_core AND itauba_core_type STREQUAL "SHARED_LIBRARY")
+    set_property(TARGET _native APPEND PROPERTY INSTALL_RPATH "$<TARGET_FILE_DIR:curupixa::core>")
   endif()
   if(ITAUBA_INSTALL)
     install(TARGETS _native LIBRARY DESTINATION "${ITAUBA_PYTHON_INSTALL_DIR}"

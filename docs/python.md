@@ -5,7 +5,13 @@ Install from the Itauba source directory. The package requires Python 3.10 or la
 python -m pip install .
 ```
 
-The build fetches the current Curupixa core. To use an existing checkout, pass `-Ccmake.define.CURUPIXA_SOURCE_DIR=/path/to/curupixa` to pip. Installing a built wheel needs only Python. NumPy is optional.
+Wheels build and package the static Curupixa core from source. The build fetches the current upstream branch by default. To build with an existing checkout, use the standard CMake source override. The installed-core option is for [regular CMake builds](dynamic-library.md#curupixa).
+
+```sh
+python -m pip install . -Ccmake.define.FETCHCONTENT_SOURCE_DIR_CURUPIXA=/absolute/path/to/curupixa
+```
+
+Installing a built wheel needs only Python. NumPy is optional.
 
 ## Choose a model
 ```python
