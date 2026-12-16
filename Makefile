@@ -15,7 +15,7 @@ BUILD ?= build
 FOUNDATION_BUILD := $(BUILD)/foundation
 CORE_PREFIX := $(abspath $(BUILD)/foundation-installed)
 CORE_LIBRARY := $(CORE_PREFIX)/lib/libcurupixa_core.a
-CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include/curupixa -DITAUBA_WITH_BAYES=$(WITH_BAYES)
+CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include -I$(CORE_PREFIX)/include/curupixa -DITAUBA_WITH_BAYES=$(WITH_BAYES)
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -fPIC
 LDLIBS += -lm

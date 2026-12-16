@@ -8,4 +8,5 @@
 #include <status.h>
 /* Explicit translation preserves both public enums when either library adds a value. */
 ita_status ita_from_crpx (crpx_status status);
+crpx_status ita_to_crpx (ita_status status);
 #endif

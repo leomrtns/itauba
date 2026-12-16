@@ -41,6 +41,8 @@ int main(void)
 
 Set `request.x`, `rows` and `cols` for every call. Use `request.axis` when the method needs coordinates, and `request.components` for PCA, extraction, unmixing, calibration and Bayesian factor models. Optional parameter pointers default to `NULL`, which selects the typed solver's defaults. Check the status and release every returned result with `ita_model_result_free`, including a retained diagnostic result. Nested pointers are borrowed from the result. [C arrays and errors](api.md)
 
+Install a [diagnostic handler](api.md#error-diagnostics) to send model outcomes to your application's logger.
+
 Call `ita_model_get(i)` for indices below `ita_model_count()` to discover names, result kinds and availability. In Python, `itauba.model_methods()` lists available names, and `itauba.run_model("fcls", x, references=references)` runs the same fit. [Python usage](python.md)
 
 ## Correction and smoothing

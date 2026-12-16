@@ -1,5 +1,6 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT */
 #include <itauba/model.h>
+#include <curupixa/status.h>
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -96,6 +97,79 @@ optional_dispatch (void)
   }
 }
 
+struct model_log {
+  unsigned counts[CRPX_ERROR_INCREASE + 1];
+  int reenter;
+};
+
+static void
+record_model_log (void *user_data, crpx_status status, const char *file, int line, const char *function)
+{
+  struct model_log *log = user_data;
+  assert (status >= CRPX_OK && status <= CRPX_ERROR_INCREASE && file && *file && line > 0 && function && *function);
+  ++log->counts[status];
+  if (status == CRPX_ERROR_CONVERGENCE && log->reenter) {
+    /* A nested operation still runs, while its diagnostic leaves the outer failure in place. */
+    log->reenter = 0;
+    ita_model_result *result = NULL;
+    assert (ita_model_run (NULL, &result) == ITA_INVALID && !result);
+    ita_model_request request = request_for (ITA_MODEL_DIFFERENCE);
+    assert (ita_model_run (&request, &result) == ITA_OK && result);
+    assert (crpx_status_last_error () == CRPX_ERROR_CONVERGENCE);
+    ita_model_result_free (result);
+  }
+}
+
+static void
+dispatch_diagnostics (void)
+{
+  struct model_log log = {0}, temporary = {0};
+  crpx_status_handler original = crpx_status_set_handler (record_model_log, &log);
+  crpx_status_clear_error ();
+  ita_model_request difference = request_for (ITA_MODEL_DIFFERENCE);
+  ita_model_result *result = NULL;
+  assert (ita_model_run (&difference, &result) == ITA_OK && result);
+  assert (log.counts[CRPX_OK] == 1 && crpx_status_last_error () == CRPX_OK);
+  ita_model_result_free (result);
+
+  ita_model_request asls = request_for (ITA_MODEL_ASLS);
+  ita_baseline_options options = ita_baseline_options_for (ITA_BASELINE_ASLS);
+  options.control = (ita_control){1, 0, 0};
+  asls.options.baseline.parameters = &options;
+  log.reenter = 1;
+  assert (ita_model_run (&asls, &result) == ITA_CONVERGENCE);
+  assert (result && result->row_reports[0].reason == ITA_STOP_LIMIT);
+  assert (!log.reenter && log.counts[CRPX_ERROR_CONVERGENCE] == 1);
+  assert (log.counts[CRPX_OK] == 1 && log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 0);
+  assert (crpx_status_last_error () == CRPX_ERROR_CONVERGENCE);
+  ita_model_result_free (result);
+
+  crpx_status_handler previous = crpx_status_set_handler (record_model_log, &temporary);
+  assert (previous.callback == record_model_log && previous.user_data == &log);
+  assert (ita_model_run (NULL, &result) == ITA_INVALID && !result);
+  assert (temporary.counts[CRPX_ERROR_INVALID_ARGUMENT] == 1);
+  assert (log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 0);
+  crpx_status_handler replaced = crpx_status_set_handler (previous.callback, previous.user_data);
+  assert (replaced.callback == record_model_log && replaced.user_data == &temporary);
+
+  assert (ita_model_run (&difference, &result) == ITA_OK && result);
+  assert (log.counts[CRPX_OK] == 2 && temporary.counts[CRPX_OK] == 0);
+  assert (crpx_status_last_error () == CRPX_ERROR_INVALID_ARGUMENT);
+  ita_model_result_free (result);
+  crpx_status_clear_error ();
+  assert (crpx_status_last_error () == CRPX_OK);
+
+  crpx_status_handler disabled = crpx_status_set_handler (NULL, NULL);
+  assert (disabled.callback == record_model_log && disabled.user_data == &log);
+  assert (ita_model_run (&difference, &result) == ITA_OK && result);
+  ita_model_result_free (result);
+  assert (ita_model_run (NULL, &result) == ITA_INVALID && !result);
+  assert (log.counts[CRPX_OK] == 2 && log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 0);
+  assert (crpx_status_last_error () == CRPX_ERROR_INVALID_ARGUMENT);
+  crpx_status_clear_error ();
+  crpx_status_set_handler (original.callback, original.user_data);
+}
+
 int
 main (void)
 {
@@ -108,6 +182,7 @@ main (void)
   baseline_dispatch ();
   fit_dispatch ();
   optional_dispatch ();
+  dispatch_diagnostics ();
 
   ita_model_request request = request_for ((ita_model_method)ita_model_count ());
   ita_model_result *result = NULL;

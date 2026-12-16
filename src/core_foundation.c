@@ -26,3 +26,27 @@ ita_from_crpx (crpx_status status)
     return ITA_INVALID;
   }
 }
+
+/* Report Itauba's result through Curupixa's shared diagnostics API. */
+crpx_status
+ita_to_crpx (ita_status status)
+{
+  switch (status) {
+  case ITA_OK:
+    return CRPX_OK;
+  case ITA_ALLOC:
+    return CRPX_ERROR_ALLOCATION;
+  case ITA_OVERFLOW:
+    return CRPX_ERROR_OVERFLOW;
+  case ITA_RANK:
+    return CRPX_ERROR_RANK;
+  case ITA_NUMERIC:
+    return CRPX_ERROR_NUMERIC;
+  case ITA_CONVERGENCE:
+    return CRPX_ERROR_CONVERGENCE;
+  case ITA_INCREASE:
+    return CRPX_ERROR_INCREASE;
+  default:
+    return CRPX_ERROR_INVALID_ARGUMENT;
+  }
+}

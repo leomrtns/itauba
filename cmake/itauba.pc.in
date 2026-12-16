@@ -7,7 +7,7 @@ includedir=${prefix}/@itauba_pc_include@
 Name: itauba
 Description: General signal correction and Bayesian unmixing in C
 Version: @PROJECT_VERSION@
-Requires.private: curupixa-core
+Requires.private: curupixa-core >= 0.2.1
 Libs: -L${libdir} -litauba
 Libs.private: @ITAUBA_PC_LIBM@
 Cflags: -I${includedir}

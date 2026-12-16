@@ -5,7 +5,7 @@ Python package ──> Itauba C library ──> Curupixa core
 C or C++ code ───> Itauba C library
 ```
 
-Itauba implements the spectral and statistical models. Curupixa supplies shared QR, SVD and random primitives through its core target. C and C++ callers use Itauba headers directly. There is no NumPy, SciPy, BLAS or LAPACK runtime dependency. The [build guide](dynamic-library.md) covers the upstream dependency and optional Python and Bayesian builds.
+Itauba implements the spectral and statistical models. Curupixa supplies shared QR, SVD, random primitives and optional [error diagnostics](api.md#error-diagnostics) through its core target. C and C++ callers use Itauba headers directly. There is no NumPy, SciPy, BLAS or LAPACK runtime dependency. The [build guide](dynamic-library.md) covers the upstream dependency and optional Python and Bayesian builds.
 
 ## Headers
 Include `<itauba/model.h>` to [select models at runtime](models.md). Each task header can also be included on its own. The [public function index](api-index.md) groups declarations by header, and the [source map](source-map.md) shows the implementing files. `<itauba.h>` includes the public task headers. The older `smoothing.h`, `extraction.h`, `bayes_smoothing.h` and `bayes_extended.h` continue to forward to their task headers.

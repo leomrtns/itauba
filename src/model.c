@@ -2,7 +2,7 @@
 /*! \file model.c
    \brief Catalogue, default requests and typed dispatch for public model entry points. */
 #include "itauba/model.h"
-#include "internal.h"
+#include "foundation_internal.h"
 
 #ifndef ITAUBA_WITH_BAYES
 #define ITAUBA_WITH_BAYES 1
@@ -287,8 +287,8 @@ keep_result (ita_status status, ita_model_result *result)
   return 1;
 }
 
-ita_status
-ita_model_run (const ita_model_request *request, ita_model_result **out)
+static ita_status
+run_request (const ita_model_request *request, ita_model_result **out)
 {
   if (!out) return ITA_INVALID;
   *out = NULL;
@@ -306,5 +306,13 @@ ita_model_run (const ita_model_request *request, ita_model_result **out)
     return status;
   }
   *out = result;
+  return status;
+}
+
+ita_status
+ita_model_run (const ita_model_request *request, ita_model_result **out)
+{
+  ita_status status = run_request (request, out);
+  crpx_status_report_completion (ita_to_crpx (status), __FILE__, __LINE__, __func__);
   return status;
 }

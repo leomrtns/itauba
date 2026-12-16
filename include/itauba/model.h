@@ -190,7 +190,8 @@ ita_model_request ita_model_request_default (ita_model_method method);
 /*! \brief Run a signal or model method on borrowed input.
    request selects the method, matrix dimensions and borrowed options. out receives an independently owned result. ITA_INVALID includes
    unavailable methods. ITA_CONVERGENCE and ITA_INCREASE retain a result only when the typed method does. All other errors leave *out=NULL.
-   Release each non-NULL result with ita_model_result_free. */
+   Release each non-NULL result with ita_model_result_free. A Curupixa status handler installed on this thread receives the final
+   status, including success. Check the returned status for the result of the call. */
 ita_status ita_model_run (const ita_model_request *request, ita_model_result **out);
 
 /*! \brief Release a common model result and all its owned arrays and diagnostics.
