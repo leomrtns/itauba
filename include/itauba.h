@@ -18,4 +18,5 @@
 #include "itauba/kalman.h"
 #include "itauba/uncertainty.h"
 #include "itauba/bayes.h"
+#include "itauba/model.h"
 #endif

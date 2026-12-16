@@ -136,11 +136,86 @@ mcr_fits (void)
   ita_unmix_result_free (r);
 }
 
+static void
+ridge_mcr_fits (void)
+{
+  const double duplicate[] = {1, 0, 1, 0}, x[] = {2, 0, 4, 0};
+  ita_ridge_mcr_options o = ita_ridge_mcr_options_default ();
+  ita_unmix_result *r = NULL;
+  o.mcr.fixed_count = 2;
+  o.mcr.fixed = duplicate;
+  o.lambda_a = 2;
+  o.lambda_s = 7;
+  /* The fixed, duplicate spectra are indistinguishable. Ridge selects equal contributions and leaves spectra exact. */
+  assert (ita_ridge_mcr (x, 2, 2, 2, &o, &r) == ITA_OK);
+  close_value (r->a->data[0], .5, 1e-12);
+  close_value (r->a->data[1], .5, 1e-12);
+  close_value (r->a->data[2], 1, 1e-12);
+  close_value (r->a->data[3], 1, 1e-12);
+  assert (!memcmp (r->s->data, duplicate, sizeof (duplicate)));
+  close_value (r->report.objective, 10, 1e-12);
+  assert (r->report.reason == ITA_STOP_DIRECT && r->history_length == 1);
+  close_value (r->history[0], r->report.objective, 1e-12);
+  check_reconstruction (x, r);
+  ita_unmix_result_free (r);
+
+  o.mcr.inner = (ita_control){1, 0, 0};
+  assert (ita_ridge_mcr (x, 2, 2, 2, &o, &r) == ITA_CONVERGENCE);
+  assert (r->report.reason == ITA_STOP_LIMIT && r->report.iterations == 0 && r->history_length == 1);
+  assert (r->inner_report.reason == ITA_STOP_LIMIT && r->inner_report.iterations == 1);
+  close_value (r->report.objective, 40. / 3., 1e-12);
+  close_value (r->history[0], r->report.objective, 1e-12);
+  check_reconstruction (x, r);
+  ita_unmix_result_free (r);
+
+  const double s[] = {1, 0, 0, 2}, closed[] = {2, 2, 2, 2};
+  o.mcr.fixed = s;
+  o.mcr.closure = 1;
+  o.lambda_a = 1;
+  assert (ita_ridge_mcr (closed, 2, 2, 2, &o, &r) == ITA_OK);
+  /* On the simplex the one-dimensional objective for each row is 7*a^2 - 6*a + 5. */
+  for (size_t i = 0; i < 2; ++i) {
+    close_value (r->a->data[2 * i], 3. / 7., 1e-12);
+    close_value (r->a->data[2 * i + 1], 4. / 7., 1e-12);
+  }
+  check_reconstruction (closed, r);
+  ita_unmix_result_free (r);
+
+  const double single[] = {3}, initial[] = {1};
+  o = ita_ridge_mcr_options_default ();
+  o.mcr.initial_s = initial;
+  o.mcr.control.rel_tol = 1e-14;
+  o.lambda_a = o.lambda_s = 1;
+  assert (ita_ridge_mcr (single, 1, 1, 1, &o, &r) == ITA_OK);
+  close_value (r->a->data[0], sqrt (2), 1e-7);
+  close_value (r->s->data[0], sqrt (2), 1e-7);
+  close_value (r->residual->data[0], 1, 1e-7);
+  close_value (r->report.objective, 5, 1e-12);
+  for (size_t z = 1; z < r->history_length; ++z) assert (r->history[z] <= r->history[z - 1] + 1e-12);
+  check_reconstruction (single, r);
+  ita_unmix_result_free (r);
+
+  o.mcr.control = (ita_control){1, 0, 0};
+  assert (ita_ridge_mcr (single, 1, 1, 1, &o, &r) == ITA_CONVERGENCE);
+  assert (r->report.reason == ITA_STOP_LIMIT && r->history_length == 2);
+  close_value (r->report.objective, r->history[1], 1e-12);
+  check_reconstruction (single, r);
+  ita_unmix_result_free (r);
+  o.lambda_a = -1;
+  assert (ita_ridge_mcr (single, 1, 1, 1, &o, &r) == ITA_INVALID && !r);
+  o.lambda_a = o.lambda_s = 0;
+  o.mcr.fixed_count = 2;
+  o.mcr.fixed = duplicate;
+  o.mcr.initial_s = NULL;
+  assert (ita_ridge_mcr (x, 2, 2, 2, &o, &r) == ITA_RANK && !r);
+}
+
 int
 main (void)
 {
   fixed_fits ();
   mcr_fits ();
-  puts ("unmix: analytic fixed fits, true FCLS, rank/limits, signed and fixed MCR passed");
+  ridge_mcr_fits ();
+  puts ("unmix: analytic fixed fits, true FCLS, rank/limits, and classical and ridge MCR passed");
   return 0;
 }

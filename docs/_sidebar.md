@@ -1,0 +1,38 @@
+- [Overview](README.md)
+- [Model catalogue](models.md)
+- [Spectral workflow tutorial](spectral-tutorial.md)
+- [Link the shared library](dynamic-library.md)
+
+- C and Python
+  - [C storage and errors](api.md)
+  - [Public function index](api-index.md)
+  - [Python usage](python.md)
+  - [Python signals](python-signals.md)
+  - [Python analysis](python-analysis.md)
+  - [Python model contracts](python-models.md)
+  - [Examples](examples.md)
+
+- Methods
+  - [Signal correction](signals.md)
+  - [Smoothing](smoothing.md)
+  - [PCA and signal analysis](analysis.md)
+  - [Component extraction](extraction.md)
+  - [Fitting and MCR](unmixing.md)
+  - [PLS1 calibration](calibration.md)
+  - [Kalman states](kalman.md)
+  - [Bayesian unmixing](bayesian.md)
+  - [Bayesian baselines](bayesian-smoothing.md)
+  - [Uncertain references and acquisitions](bayesian-extensions.md)
+  - [Draw summaries and propagation](uncertainty.md)
+
+- Development
+  - [Architecture and dependencies](architecture.md)
+  - [Source map](source-map.md)
+  - [Validation](validation.md)
+  - [Native builds and tests](validation-native.md)
+  - [Extension validation](validation-extensions.md)
+  - [Performance](performance.md)
+  - [Coverage](coverage.md)
+  - [References and provenance](provenance.md)
+  - [Maintainer guide](development.md)
+  - [C style](c-style.md)

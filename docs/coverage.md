@@ -8,7 +8,7 @@ This comparison uses the supported package under `src/specimage/` at revision `2
 | `resample` | `ita_resample`: linear interpolation | Strictly increasing finite axes; no extrapolation. |
 | `savgol`; image `diff` | `ita_savgol`, `ita_difference` | SG derivatives use physical axis units; differences are adjacent unscaled values. |
 | Optional `LOWESS`; archived interpolation/spline experiments | `ita_lowess`, `ita_spline_fit`, `ita_spline_evaluate`, `ita_spline_smooth` | Original local-linear tricube LOWESS and natural cubic smoothing/interpolation splines with explicit physical axes and boundary conditions; no compatibility claim for legacy experimental code. |
-| `estimate_baseline` | `ita_baseline`, `ita_baseline_correct`: AsLS, iterative polynomial, lower-hull rubberband, opening/top-hat | Signed corrected values; per-row reports; AsLS uses an index-based second-difference penalty and a pentadiagonal solve. |
+| `estimate_baseline` | `ita_baseline`, `ita_baseline_correct`: AsLS, arPLS, airPLS, iterative polynomial, lower-hull rubberband, opening/top-hat | Signed corrected values; per-row reports; AsLS, arPLS and airPLS share an index-based second-difference penalty and a pentadiagonal solve. |
 | `despike` | `ita_despike`: local median/MAD detection, interpolation repair, byte mask | Narrow positive interior spikes; threshold and width remain acquisition-dependent. |
 | Image percentile/minimum subtraction | `ita_subtract_percentile` | Percentile over explicit matrix rows, with q in [0,1]; no hidden pixel multiplicity. |
 | `emsc` | `ita_emsc` | Reference plus polynomial design, pivoted QR and rank checks; explicit reference or row mean. |
@@ -16,7 +16,8 @@ This comparison uses the supported package under `src/specimage/` at revision `2
 | `subtract_local_background` | `ita_local_background`, `ita_local_background_coords` | General supplied neighbours/weights or coordinates of arbitrary dimension; explicit background mask, no image geometry. |
 | `analysis.pca`, image `denoise_pca` | `ita_pca`, `ita_pca_transform`, `ita_pca_reconstruct` | Centred SVD; truncation is denoising/reconstruction, without a physical-background claim. |
 | `fit_abundances` | `ita_fit`, `ita_fit_into`: UCLS, NNLS, FCLS | True simplex-constrained FCLS; bounded iterative controls and status reports. |
-| `mcr_als` | `ita_mcr`: non-negative or signed ALS, optional closure, fixed prefix of signals | Exposes inner controls and owned factors/residual/history. No threaded solver or automatic factor normalisation. |
+| `mcr_als` | `ita_mcr`, `ita_ridge_mcr`: non-negative or signed ALS, optional closure, fixed prefix of signals | Exposes inner controls and owned factors/residual/history. No threaded solver or automatic factor normalisation. |
+| Supervised spectral calibration | `ita_pls1`, `ita_pls1_predict` | Centred one-response partial least-squares regression with retained coefficients and prediction. [Calibration](calibration.md) |
 | `extract_endmembers` | `ita_extract`: N-FINDR, ATGP, PPI | Ordinary observed rows; N-FINDR has rank checks, log-volume comparisons, multiple starts and a local seed. |
 | Experimental archived VCA/FIPPI variants | `ita_vca`, `ita_fippi` | Fresh mathematical implementations with documented rank/SNR branches and a precisely specified ATGP-seeded iterative FIPPI variant. No legacy implementation is copied or treated as a reference oracle. |
 | `band_area` | `ita_band_integral` | Piecewise-linear endpoint interpolation; optional endpoint-line subtraction. |

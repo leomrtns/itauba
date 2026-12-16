@@ -68,7 +68,7 @@ ita_status_string (ita_status status)
   case ITA_NUMERIC:
     return "numerical failure";
   case ITA_CONVERGENCE:
-    return "iteration limit";
+    return "did not converge";
   case ITA_INCREASE:
     return "unacceptable objective increase";
   default:

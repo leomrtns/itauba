@@ -12,9 +12,76 @@ close_to (double actual, double expected, double tolerance)
   assert (fabs (actual - expected) <= tolerance);
 }
 
+/* Compare two reweighting passes with dense solves of diag(w) + 18 D'D. */
+static void
+test_adaptive_baseline (void)
+{
+  const double x[] = {1, 1.4, 1.1, 4.5, 6, 2.2, 1.3, 1.8, 1.7};
+  const double axis[] = {0, 1, 3, 4, 5, 7, 8, 10, 11};
+  const double affine[] = {-1, 0, 1, 2, 3, 4, 5, 6, 7};
+  const double isolated_peak[] = {-1, 0, 1, 2, 21, 4, 5, 6, 7};
+  const ita_baseline_method methods[] = {ITA_BASELINE_ARPLS, ITA_BASELINE_AIRPLS};
+  const double reference[][9] = {
+    {1.218264198300044, 1.398079227763543, 1.565769284448947, 1.709316100064366, 1.790825373043618,
+     1.821245594988612, 1.811704154562456, 1.794369300563604, 1.772981350658360},
+    {1.098827910007558, 1.214420054563861, 1.324706359748476, 1.436048167046974, 1.538299819923540,
+     1.621315661842358, 1.674950036267615, 1.725360696345931, 1.771910642212396}
+  };
+  const double objective[] = {3.301794866551185, .7703949482360444};
+  const double weak_support[][8] = {
+    {-.35, -1.60, -1.12, 1.26, .17, -.51, 1.48, -.16},
+    {-.15, .85, -.12, -1.37, .40, -.92, -1.35, -.14}
+  };
+  for (size_t method = 0; method < 2; ++method) {
+    ita_baseline_options o = ita_baseline_options_for (methods[method]);
+    ita_report report;
+    ita_matrix *z = NULL;
+    assert (o.method == methods[method] && o.lambda > 0 && o.control.rel_tol > 0);
+    assert (ita_baseline (affine, 1, 9, NULL, &o, &z, &report) == ITA_OK);
+    assert (report.reason == ITA_STOP_DIRECT && report.iterations == 0 && report.objective == 0);
+    for (size_t j = 0; j < 9; ++j) close_to (z->data[j], affine[j], 0);
+    ita_matrix_free (z);
+    assert (ita_baseline (isolated_peak, 1, 9, NULL, &o, &z, &report) == ITA_OK && z);
+    for (size_t j = 0; j < 9; ++j) close_to (z->data[j], affine[j], 1e-10);
+    ita_matrix_free (z);
+
+    o.lambda = 18;
+    o.control = (ita_control){2, 0, 0};
+    assert (ita_baseline (x, 1, 9, axis, &o, &z, &report) == ITA_CONVERGENCE);
+    assert (report.reason == ITA_STOP_LIMIT && report.iterations == 2 && z);
+    close_to (report.objective, objective[method], 1e-12);
+    for (size_t j = 0; j < 9; ++j) close_to (z->data[j], reference[method][j], 1e-12);
+    ita_matrix_free (z);
+    assert (ita_baseline_correct (x, 1, 9, NULL, &o, &z, NULL) == ITA_CONVERGENCE && z);
+    for (size_t j = 0; j < 9; ++j) close_to (z->data[j] + reference[method][j], x[j], 1e-12);
+    assert (z->data[0] < 0);
+    ita_matrix_free (z);
+
+    o.control = (ita_control){2, 1000, 0};
+    assert (ita_baseline (x, 1, 9, NULL, &o, &z, &report) == ITA_OK && z);
+    assert (report.reason == ITA_STOP_ABSOLUTE && report.iterations == 1);
+    ita_matrix_free (z);
+    o.lambda = 0;
+    assert (ita_baseline (x, 1, 9, NULL, &o, &z, NULL) == ITA_INVALID && !z);
+
+    o = ita_baseline_options_for (methods[method]);
+    o.control.rel_tol = 0;
+    assert (ita_baseline (weak_support[method], 1, 8, NULL, &o, &z, &report) == ITA_CONVERGENCE && z);
+    assert (report.reason == ITA_STOP_NUMERIC && report.iterations > 0 && report.iterations < o.control.max_iter);
+    ita_matrix *bounded = NULL;
+    o.control.max_iter = report.iterations;
+    assert (ita_baseline (weak_support[method], 1, 8, NULL, &o, &bounded, &report) == ITA_CONVERGENCE && bounded);
+    assert (report.reason == ITA_STOP_LIMIT);
+    for (size_t j = 0; j < 8; ++j) close_to (z->data[j], bounded->data[j], 0);
+    ita_matrix_free (bounded);
+    ita_matrix_free (z);
+  }
+}
+
 int
 main (void)
 {
+  test_adaptive_baseline ();
   ita_matrix *z = NULL;
   double axis[] = {0, 1, 2, 3, 4, 5, 6}, x[] = {1, 3, 5, 7, 9, 11, 13};
   assert (ita_normalise (x, 1, 7, ITA_NORM_SUM, NULL, &z) == ITA_OK);

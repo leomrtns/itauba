@@ -1,6 +1,6 @@
 # Itauba
 
-Itauba is a C99 library for signal correction, low-rank analysis and Bayesian unmixing. Its inputs are ordinary vectors and dense observation-by-variable matrices. A row can be a time series, a spectrum or another measured signal; an image, spatial grid and persistent dataset object are never required.
+Itauba is a C99 library for signal correction, unmixing and spectral calibration. Its inputs are ordinary vectors and dense observation-by-variable matrices. A row can be a time series, a spectrum or another measured signal; an image, spatial grid and persistent dataset object are never required.
 
 Itauba offers a C API and a native CPython package. Both use the same numerical
 implementation. Shared QR, SVD and explicit-state random primitives come from
@@ -13,6 +13,8 @@ The default build includes Python; a C-only build needs no Python development
 installation. See [Python usage and ownership](docs/python.md) and
 [the dependency split](docs/architecture.md#shared-foundation).
 
+Start with the [model catalogue](docs/models.md) to compare algorithms, the [spectral tutorial](docs/spectral-tutorial.md) to see a worked example with figures, or the [shared-library guide](docs/dynamic-library.md) to link a C application. The [documentation entry point](docs/README.md) also works as Markdown on GitHub. To browse the Docsify site locally, run `python3 -m http.server --directory docs 8000` and open `http://localhost:8000/`.
+
 ## Choose the header for your task
 
 One task needs one header; its common types are already included. Use several
@@ -21,10 +23,12 @@ want every declaration. None of these includes executes or links a sampler.
 
 | What your code does | Include |
 | --- | --- |
+| Choose a correction, fitting, calibration or posterior model at runtime | `<itauba/model.h>` |
 | Matrix storage, QR least squares or local RNG | `<itauba/core.h>` |
 | Correct or smooth each row signal, including LOWESS/splines | `<itauba/signal.h>` |
 | Integrate/compare signals, PCA, select components, summarise ordered rows | `<itauba/analysis.h>` |
-| Fit references or run deterministic MCR | `<itauba/unmix.h>` |
+| Fit references or run classical or ridge-regularised MCR | `<itauba/unmix.h>` |
+| Predict a labelled response from spectra | `<itauba/calibration.h>` |
 | Filter/smooth states over ordered observation rows | `<itauba/kalman.h>` |
 | Sample factor, baseline or uncertain-reference posteriors | `<itauba/bayes.h>` |
 | Summarise or propagate supplied draws | `<itauba/uncertainty.h>` |
@@ -46,7 +50,7 @@ Public headers live in `include/itauba/`; implementation and private headers
 live in `src/`. Split implementations carry their module prefix, such as
 `signal_baseline.c` and `analysis_selection.c`. Header/source comments and the
 [generated source map](docs/source-map.md) show which files implement each
-public interface. Include names and function signatures are unchanged.
+public interface. The common entry point uses the same specialised solvers.
 
 The [shared C layout guide](docs/c-style.md) explains the wider code/comments,
 compact control flow and reproducible formatter command used in both projects.
@@ -54,10 +58,9 @@ compact control flow and reproducible formatter command used in both projects.
 ## Build and install
 
 The default build provides the C library and a native CPython package. It needs
-a C17 compiler, CMake 3.18 or later, and Python 3.10 or later with development
-headers. Numerical work uses Curupixa's portable core, without its tree or
-species libraries. CMake uses an installed core when available, otherwise fetches
-the pinned revision automatically. There is no NumPy, SciPy, BLAS or LAPACK
+a C17 compiler, CMake 3.21 or later, and Python 3.10 or later with development
+headers. Numerical work uses Curupixa's portable core. CMake fetches the current
+Curupixa `origin/main` on configure by default. There is no NumPy, SciPy, BLAS or LAPACK
 runtime requirement.
 Itauba's public C headers remain usable by C99 and C++ callers; Curupixa's
 implementation sets the build's compiler requirement.
@@ -90,16 +93,20 @@ cmake -S . -B build/c-only -DITAUBA_BUILD_PYTHON=OFF -DBUILD_TESTING=OFF
 cmake --build build/c-only --parallel 2
 ```
 
-Use `-DCURUPIXA_SOURCE_DIR=/path/to/curupixa` for an offline coordinated source
-build. The specified checkout is read, not updated. An installed core can instead
-be discovered through `CMAKE_PREFIX_PATH`. Add `-DBUILD_SHARED_LIBS=ON` for shared
+A checkout from `git clone --recursive https://github.com/leomrtns/itauba.git`
+builds with the same commands. CMake fetches Curupixa separately during
+configuration. Run configure again when you want to refresh the dependency in
+an existing CMake build. Use `-DCURUPIXA_SOURCE_DIR=/path/to/curupixa` to build
+from an existing checkout as supplied. To select an installed core explicitly,
+set `-DITAUBA_USE_SYSTEM_CURUPIXA=ON` and add its prefix to `CMAKE_PREFIX_PATH`. Add `-DBUILD_SHARED_LIBS=ON` for shared
 libraries; static is the default. POSIX text examples default off on Windows and
 can be disabled elsewhere with `-DITAUBA_BUILD_EXAMPLES=OFF`. CMake consumers use
 `find_package(itauba CONFIG REQUIRED)` and link `itauba::itauba`; the exported
 target supplies the required Curupixa core dependency.
 
 The GNU Make frontend is intended for Unix systems with an ELF linker. It uses
-CMake to prepare the same Curupixa core and, by default, the Python extension:
+CMake to prepare the same Curupixa core and, by default, the Python extension.
+Make checks for a new upstream commit when building linked targets.
 
 ```sh
 make -j2
@@ -138,6 +145,10 @@ by CI and should be assessed using their actual results.
 To omit the Bayesian sampler implementations, use `make BUILD=build/deterministic WITH_BAYES=0`, or configure CMake with `-DITAUBA_WITH_BAYES=OFF`. Deterministic corrections, factorisation, Kalman operations and generic draw propagation remain available. [The module guide](docs/architecture.md) describes include dependencies, static linking and the checks selected by each build.
 
 ## Use the library
+
+Use [the common model API](docs/models.md#run-a-model-in-c) or Python
+`itauba.run_model` to switch among algorithms. The following specialised call
+shows the matrix ownership convention for a small C program.
 
 ```c
 #include <itauba/signal.h>
@@ -200,11 +211,11 @@ MCR also accepts `signed` or `closure` as its constraint argument. Standard erro
 
 ## Numerical and scientific scope
 
-The implementation covers normalisation, linear resampling, Savitzky–Golay filtering and derivatives, LOWESS, natural cubic smoothing splines, four baseline methods, spike repair with a mask, percentile and local background subtraction, EMSC and median polish. Low-rank and unmixing methods include PCA, UCLS/NNLS/FCLS, signed or non-negative MCR-ALS, N-FINDR, ATGP, PPI, VCA and a documented iterative FIPPI variant. A linear Gaussian state module provides Kalman filtering, RTS smoothing and correlated posterior trajectory draws.
+The implementation covers normalisation, linear resampling, Savitzky–Golay filtering and derivatives, LOWESS, natural cubic smoothing splines, six baseline methods (AsLS, arPLS, airPLS, polynomial, rubberband and opening), spike repair with a mask, percentile and local background subtraction, EMSC and median polish. Low-rank and unmixing methods include PCA, UCLS/NNLS/FCLS, classical and ridge-regularised MCR-ALS, N-FINDR, ATGP, PPI, VCA and a documented iterative FIPPI variant. PLS1 predicts a labelled scalar response from a spectrum. A linear Gaussian state module provides Kalman filtering, RTS smoothing and correlated posterior trajectory draws.
 
 Optional Bayesian modules provide non-negative fixed-reference/free-factor Gibbs sampling, proper Gaussian or asymmetric smooth-baseline sampling, and a separate model for Gaussian reference uncertainty, acquisition-level effects and Student-t observation errors. They retain draws for uncertainty propagation. The generic uncertainty module applies caller-supplied transformations draw by draw, summarises the results and forms extraction ensembles; it does not depend on a Bayesian sampler. Each model's restrictions and interpretation are documented separately.
 
-The dense backend targets small to moderate matrices. Allocation, memory layout, conditioning and convergence can matter more than language choice; no general speed advantage over NumPy/SciPy is claimed. AsLS exploits its pentadiagonal system. Polynomial and EMSC fits use pivoted QR. PCA and N-FINDR use a dense Jacobi SVD. See the mathematical and operational details:
+The dense backend targets small to moderate matrices. Allocation, memory layout, conditioning and convergence can matter more than language choice; no general speed advantage over NumPy/SciPy is claimed. AsLS, arPLS and airPLS exploit a pentadiagonal system. Polynomial and EMSC fits use pivoted QR. PCA and N-FINDR use a dense Jacobi SVD. See the mathematical and operational details:
 
 - [Signal transformations and corrections](docs/signals.md)
 - [Module organisation and portability](docs/architecture.md)

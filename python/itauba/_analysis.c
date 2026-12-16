@@ -6,6 +6,8 @@
    reports. Numerical iteration limits raise an exception carrying the retained result; callbacks execute with the GIL and preserve the
    original Python exception. */
 #include "native.h"
+#include "itauba/calibration.h"
+#include "itauba/model.h"
 #include <float.h>
 
 /* Reject misspelled options instead of silently changing scientific behaviour. */
@@ -555,23 +557,31 @@ done:
   return out;
 }
 
-/* Alternate bounded contribution/signal solves, retaining partially fixed signals. */
+/* Parse the shared MCR controls and pass ridge penalties only for the regularised model. */
 static PyObject *
-py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
+mcr_call (PyObject *module, PyObject *args, PyObject *kwargs, int ridge)
 {
   static char *keys[] = {"x", "components", "options", NULL};
-  static const char *const config_keys[] = {"nonnegative", "closure", "fixed", "initial_s",
-                                            "seed",        "control", "inner", NULL};
+  static const char *const config_keys[] = {"nonnegative", "closure", "fixed", "initial_s", "seed", "control",
+                                            "inner", NULL};
+  static const char *const ridge_keys[] = {"nonnegative", "closure", "fixed", "initial_s", "seed", "control", "inner",
+                                           "lambda_a", "lambda_s", NULL};
   PyObject *x, *options = Py_None, *out = NULL;
   Py_ssize_t components;
   itapy_input input = {0}, fixed = {0}, initial = {0};
-  ita_mcr_options config = ita_mcr_options_default ();
+  ita_ridge_mcr_options regularised = {0};
+  if (ridge) regularised = ita_ridge_mcr_options_default ();
+  else regularised.mcr = ita_mcr_options_default ();
+  ita_mcr_options *config = &regularised.mcr;
   ita_unmix_result *result = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|O:mcr", keys, &x, &components, &options) ||
-      !itapy_input_get (x, &input, "x") || !options_keys (options, config_keys) ||
-      !itapy_bool (options, "nonnegative", &config.nonnegative) || !itapy_bool (options, "closure", &config.closure) ||
-      !seed_option (options, &config.seed) || !itapy_control (option_value (options, "control"), &config.control) ||
-      !itapy_control (option_value (options, "inner"), &config.inner) ||
+  const char *signature = ridge ? "On|O:ridge_mcr" : "On|O:mcr";
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, signature, keys, &x, &components, &options) ||
+      !itapy_input_get (x, &input, "x") || !options_keys (options, ridge ? ridge_keys : config_keys) ||
+      !itapy_bool (options, "nonnegative", &config->nonnegative) || !itapy_bool (options, "closure", &config->closure) ||
+      !seed_option (options, &config->seed) || !itapy_control (option_value (options, "control"), &config->control) ||
+      !itapy_control (option_value (options, "inner"), &config->inner) ||
+      (ridge && (!itapy_double (options, "lambda_a", &regularised.lambda_a) ||
+                 !itapy_double (options, "lambda_s", &regularised.lambda_s))) ||
       !itapy_optional_input (option_value (options, "fixed"), &fixed, "fixed") ||
       !itapy_optional_input (option_value (options, "initial_s"), &initial, "initial_s"))
     goto done;
@@ -580,21 +590,116 @@ py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
     PyErr_SetString (PyExc_ValueError, "components or fixed/initial_s shapes are inconsistent");
     goto done;
   }
-  config.fixed = fixed.data;
-  config.fixed_count = fixed.data ? fixed.rows : 0;
-  config.initial_s = initial.data;
+  config->fixed = fixed.data;
+  config->fixed_count = fixed.data ? fixed.rows : 0;
+  config->initial_s = initial.data;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status = ita_mcr (input.data, input.rows, input.cols, (size_t)components, &config, &result);
+  Py_BEGIN_ALLOW_THREADS status =
+      ridge ? ita_ridge_mcr (input.data, input.rows, input.cols, (size_t)components, &regularised, &result)
+            : ita_mcr (input.data, input.rows, input.cols, (size_t)components, config, &result);
   Py_END_ALLOW_THREADS if (result) out = unmix_dict (module, result);
   if (PyErr_Occurred ()) goto done;
-  PyObject *report = result ? itapy_report (&result->report) : NULL;
+  PyObject *report = out ? PyDict_GetItemString (out, "report") : NULL;
   if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
-  Py_XDECREF (report);
 done:
   ita_unmix_result_free (result);
   itapy_input_clear (&input);
   itapy_input_clear (&fixed);
   itapy_input_clear (&initial);
+  return out;
+}
+
+/* Alternate bounded contribution and signal solves with the unpenalised objective. */
+static PyObject *
+py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return mcr_call (module, args, kwargs, 0);
+}
+
+/* Fit regularised factors under the same constraints and ownership rules as MCR. */
+static PyObject *
+py_ridge_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return mcr_call (module, args, kwargs, 1);
+}
+
+/* The reusable PLS1 model owns independent numerical storage through a capsule. */
+static void
+pls1_destroy (PyObject *capsule)
+{
+  ita_pls1_result *model = PyCapsule_GetPointer (capsule, "itauba.pls1");
+  if (model) ita_pls1_free (model);
+  else PyErr_Clear ();
+}
+
+/* Fit labelled calibration data and expose inspectable copies of the fitted coefficients. */
+static PyObject *
+py_pls1 (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  static char *keys[] = {"x", "y", "components", NULL};
+  PyObject *x, *y, *out = NULL;
+  Py_ssize_t components;
+  itapy_input input = {0}, response = {0};
+  ita_pls1_result *result = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OOn:pls1", keys, &x, &y, &components) ||
+      !itapy_input_get (x, &input, "x") || !itapy_input_get (y, &response, "y"))
+    goto done;
+  if (components <= 0 || response.count != input.rows || (response.rows != 1 && response.cols != 1)) {
+    PyErr_SetString (PyExc_ValueError, "components must be positive and y must contain one response per row of x");
+    goto done;
+  }
+  ita_status status;
+  Py_BEGIN_ALLOW_THREADS status =
+      ita_pls1 (input.data, response.data, input.rows, input.cols, (size_t)components, &result);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
+  out = PyDict_New ();
+  if (!out) goto done;
+  PyObject *model = PyCapsule_New (result, "itauba.pls1", pls1_destroy);
+  if (!model) { Py_CLEAR (out); goto done; }
+  if (!itapy_dict_set (out, "mean", itapy_array (module, result->mean, 1, result->variables)) ||
+      !itapy_dict_set (out, "coefficients", itapy_array (module, result->coefficients, 1, result->variables)) ||
+      !itapy_dict_set (out, "intercept", PyFloat_FromDouble (result->intercept)) ||
+      !itapy_dict_set (out, "response_mean", PyFloat_FromDouble (result->response_mean)) ||
+      !itapy_dict_set (out, "components", PyLong_FromSize_t (result->components)) ||
+      !itapy_dict_set (out, "report", itapy_report (&result->report)) ||
+      PyDict_SetItemString (out, "model", model) < 0)
+    Py_CLEAR (out);
+  Py_DECREF (model);
+  result = NULL; /* The capsule now owns the fit, including on Python allocation failure. */
+done:
+  ita_pls1_free (result);
+  itapy_input_clear (&response);
+  itapy_input_clear (&input);
+  return out;
+}
+
+/* Borrow the stored model with a strong reference across conversion and GIL release. */
+static PyObject *
+py_pls1_predict (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  static char *keys[] = {"fit", "x", NULL};
+  PyObject *fit, *x, *out = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO:pls1_predict", keys, &fit, &x)) return NULL;
+  PyObject *model = PyDict_Check (fit) ? PyDict_GetItemString (fit, "model") : fit;
+  if (!model || !PyCapsule_IsValid (model, "itauba.pls1")) {
+    PyErr_SetString (PyExc_TypeError, "fit must contain a retained pls1 model");
+    return NULL;
+  }
+  const ita_pls1_result *result = PyCapsule_GetPointer (model, "itauba.pls1");
+  Py_INCREF (model);
+  itapy_input input = {0};
+  if (!itapy_input_get (x, &input, "x")) goto done;
+  if (input.cols != result->variables) {
+    PyErr_SetString (PyExc_ValueError, "prediction column count differs from the calibration data");
+    goto done;
+  }
+  ita_matrix *prediction = NULL;
+  ita_status status;
+  Py_BEGIN_ALLOW_THREADS status = ita_pls1_predict (result, input.data, input.rows, &prediction);
+  Py_END_ALLOW_THREADS out = matrix_status (module, status, prediction);
+done:
+  itapy_input_clear (&input);
+  Py_DECREF (model);
   return out;
 }
 
@@ -742,11 +847,33 @@ done:
   return out;
 }
 
-/* Every public entry documents shapes, options and interpretation in its docstring; detailed mathematical contracts remain in the shared C
-   guides. */
+/* Project the compiled C catalogue into an immutable sequence for Python discovery. */
+static PyObject *
+py_model_methods (PyObject *module, PyObject *unused)
+{
+  (void)module;
+  (void)unused;
+  PyObject *names = PyList_New (0);
+  if (!names) return NULL;
+  for (size_t i = 0; i < ita_model_count (); ++i) {
+    const ita_model_info *info = ita_model_get (i);
+    if (!info->available) continue;
+    PyObject *name = PyUnicode_FromString (info->name);
+    int appended = name ? PyList_Append (names, name) : -1;
+    Py_XDECREF (name);
+    if (appended < 0) { Py_DECREF (names); return NULL; }
+  }
+  PyObject *out = PyList_AsTuple (names);
+  Py_DECREF (names);
+  return out;
+}
+
+/* Public docstrings describe shapes, options and interpretation. The C guides give the mathematical contracts. */
 #define METHOD(name, function, documentation)                                                                          \
   {name, (PyCFunction)(void (*) (void))function, METH_VARARGS | METH_KEYWORDS, documentation}
 PyMethodDef itapy_analysis_methods[] = {
+    {"model_methods", py_model_methods, METH_NOARGS,
+     "model_methods()\n--\n\nReturn the selector names available in this build for run_model."},
     METHOD ("pca", py_pca,
             "pca(x, components, control=None)\n--\n\nFit centred PCA to observation-by-variable x. "
             "Return mean, singular_values, scores (n,k), loadings (k,p), variance_ratio and SVD "
@@ -813,6 +940,18 @@ PyMethodDef itapy_analysis_methods[] = {
             "Return factors, signed residual, RSS history, outer/inner reports. Signed fitting is "
             "explicit; closure requires nonnegative fitting. Local optima and factor ambiguities "
             "remain. Limit/increase exceptions retain result."),
+    METHOD ("ridge_mcr", py_ridge_mcr,
+            "ridge_mcr(x, components, options=None)\n--\n\nFit MCR-ALS with squared-norm "
+            "penalties on contributions and free signals. Options take the MCR keys and nonnegative "
+            "lambda_a and lambda_s. Report and history use the penalised objective. The residual "
+            "retains the signed data error. Zero penalties recover the unpenalised fit."),
+    METHOD ("pls1", py_pls1,
+            "pls1(x, y, components)\n--\n\nFit a mean-centred single-response PLS calibration. "
+            "x has shape (n,p) and y has one labelled response per row. Returns a reusable model, "
+            "coefficients, intercept, training means, component count and residual-sum-of-squares report."),
+    METHOD ("pls1_predict", py_pls1_predict,
+            "pls1_predict(fit, x)\n--\n\nPredict one response per row of x from a retained pls1 "
+            "calibration. x must have the training variable count. Returns an owned (n,1) Array."),
     METHOD ("draw_summarise", py_draw_summarise,
             "draw_summarise(values, lower_probability=0.025, upper_probability=0.975, "
             "thresholds=None)\n--\n\nSummarise finite draws-by-variables values, requiring at "

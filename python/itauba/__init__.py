@@ -12,6 +12,7 @@ valid final iterate in ``error.result`` and stopping information in
 See ``docs/python.md`` for option dictionaries, dimensions and full examples.
 """
 
+from . import _native
 from ._native import *
 from enum import IntEnum as _IntEnum
 
@@ -41,6 +42,54 @@ class StopReason(_IntEnum):
     NUMERIC = 4
     INCREASE = 5
     DIRECT = 6
+
+
+_available_models = frozenset(model_methods())
+_baselines = frozenset(("asls", "arpls", "airpls", "polynomial", "rubberband", "opening"))
+_extractors = frozenset(("nfindr", "atgp", "ppi"))
+_fixed_fits = frozenset(("ucls", "nnls", "fcls"))
+_model_aliases = {
+    "spline": "spline_fit",
+    "kalman": "kalman_filter",
+    "bayes": "bayes_fit",
+    "bayes_extended": "bayes_extended_fit",
+}
+
+
+def _run_baseline(method, x, /, *, axis=None, options=None, estimate=False):
+    if options is not None and not isinstance(options, dict):
+        raise TypeError("options must be a dict or None")
+    if options is not None and "method" in options:
+        raise TypeError("choose the baseline method in run_model's first argument")
+    settings = dict(options or {}, method=method)
+    operation = baseline if estimate else baseline_correct
+    return operation(x, axis=axis, options=settings)
+
+
+def run_model(method, /, x, **options):
+    """Run a correction, extraction, calibration or fit on observation rows.
+
+    ``model_methods()`` lists the selectors in this build. Pass method-specific
+    parameters by keyword using the corresponding native function's signature.
+    Baseline selectors return corrected signals by default. Pass ``estimate=True``
+    to return the fitted baselines. For FIPPI, ``components`` sets the initial
+    candidate count. Results and retained iterates follow the native function's
+    contract.
+    """
+    if not isinstance(method, str):
+        raise TypeError("method must be a name from model_methods()")
+    if method not in _available_models:
+        raise ValueError(f"model {method!r} is unavailable. See model_methods().")
+    if method in _baselines:
+        return _run_baseline(method, x, **options)
+    if method in _extractors:
+        return extract(x, method=method, **options)
+    if method in _fixed_fits:
+        return fit(x, method=method, **options)
+    if method == "fippi" and "components" in options:
+        return fippi(x, initial_components=options.pop("components"), **options)
+    operation = getattr(_native, _model_aliases.get(method, method))
+    return operation(x, **options)
 
 
 def get_include():

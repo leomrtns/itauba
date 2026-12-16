@@ -149,6 +149,47 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             itauba.mcr(x, 2, {"fixed": [[1, 2]]})
 
+    def test_ridge_mcr_fixed_spectrum_and_objective(self):
+        # For s=[1,0] and lambda_a=1, ridge shrinks each coefficient by half.
+        # The fixed spectrum makes no contribution to the lambda_s penalty.
+        result = itauba.run_model("ridge_mcr", [[2, 0], [4, 0]], components=1,
+                                 options={"fixed": [[1, 0]], "lambda_a": 1, "lambda_s": 20})
+        self.assertMatrixClose(result["a"], [[1], [2]])
+        self.assertMatrixClose(result["s"], [[1, 0]])
+        self.assertMatrixClose(result["residual"], [[1, 0], [2, 0]])
+        self.assertMatrixClose(result["history"], [[10]])
+        self.assertAlmostEqual(result["report"]["objective"], 10)
+
+    def test_pls1_labelled_fit_and_prediction(self):
+        # Equal predictor variances and zero cross-covariance give an exact
+        # one-component fit for this response, including the intercept.
+        x = [[12, 20], [8, 20], [10, 22], [10, 18]]
+        fit = itauba.run_model("pls1", x, y=[11, -1, 1, 9], components=1)
+        self.assertMatrixClose(fit["mean"], [[10, 20]])
+        self.assertMatrixClose(fit["coefficients"], [[3, -2]])
+        self.assertAlmostEqual(fit["intercept"], 15)
+        self.assertAlmostEqual(fit["report"]["objective"], 0)
+        model = fit["model"]
+        del fit
+        self.assertMatrixClose(itauba.pls1_predict(model, [[11, 19]]), [[10]])
+        with self.assertRaises(ValueError):
+            itauba.pls1_predict(model, [[0, 1, 2]])
+        with self.assertRaises(ValueError):
+            itauba.pls1(x, [[11, -1], [1, 9]], 1)
+
+    def test_common_catalogue_and_existing_dispatch(self):
+        methods = itauba.model_methods()
+        self.assertEqual(len(methods), len(set(methods)))
+        self.assertTrue({"arpls", "airpls", "ridge_mcr", "pls1", "kalman"}.issubset(methods))
+        self.assertEqual("bayes" in methods, bool(itauba.WITH_BAYES))
+        self.assertMatrixClose(itauba.run_model("ucls", [[3, 5]], references=[[1, 0], [0, 1]])["a"], [[3, 5]])
+        self.assertEqual(itauba.run_model("atgp", [[2, 0], [0, 1]], components=1)["indices"], [0])
+        self.assertEqual(itauba.run_model("fippi", [[3, 0], [0, 2.5], [-1, 1], [1, 1]], components=1)["indices"],
+                         [0, 2, 1])
+        self.assertMatrixClose(itauba.run_model("normalise", [1, 3], method="sum"), [[.25, .75]])
+        with self.assertRaises(ValueError):
+            itauba.run_model("missing", [[1, 2]])
+
     def test_draw_summary_and_python_callback(self):
         values = [[[1, 2]], [[2, 4]], [[3, 6]], [[4, 8]]]
         retained = []

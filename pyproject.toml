@@ -22,7 +22,7 @@ classifiers = [
 Repository = "https://github.com/leomrtns/itauba"
 
 [tool.scikit-build]
-cmake.version = ">=3.18"
+cmake.version = ">=3.21"
 wheel.packages = ["python/itauba"]
 wheel.exclude = ["itauba/_*.c", "itauba/native.h"]
 # Install the public C API and its CMake/pkg-config metadata inside the package.

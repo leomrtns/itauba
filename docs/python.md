@@ -15,13 +15,11 @@ python -m unittest discover -s tests -p 'test_python*.py'
 ```
 
 Source installation needs a C17 toolchain and Python development headers. Git
-is also needed when fetching the pinned dependency instead of using a local
-checkout. The
-build backend obtains CMake when necessary. Wheels build the exact Curupixa
-foundation source revision pinned in `CMakeLists.txt` so their native dependency
-and C development files can be packaged together. Normal CMake prefix builds
-can instead use an installed compatible foundation. To use an existing checkout
-without network access:
+is also needed when fetching the Curupixa dependency. The build backend obtains
+CMake 3.21 or later when necessary. Wheels build the current Curupixa
+`origin/main` so the extension, native dependency and C development files can be
+packaged together. CMake prefix builds can explicitly select an installed core
+with `-DITAUBA_USE_SYSTEM_CURUPIXA=ON`. To build a wheel with an existing checkout:
 
 ```sh
 python -m pip install . -Ccmake.define.CURUPIXA_SOURCE_DIR=/path/to/curupixa
@@ -85,6 +83,8 @@ Never free a Python array's data through the C API.
 
 ## Functions and controls
 
+`itauba.run_model(method, /, x, **options)` selects corrections, extraction, unmixing, calibration, Kalman filtering and Bayesian models by name. `itauba.model_methods()` lists the available names in the imported build. Pass the selected convenience function's options as keywords. For example, `itauba.run_model("nnls", x, references=s)` and `itauba.run_model("fcls", x, references=s)` fit the same references with different constraints. See the [model catalogue](models.md) for all selectors.
+
 `help(itauba.function_name)` documents every native function's signature, shapes,
 options and return fields. The Python names omit the C `ita_` prefix. For
 equations, stopping units and scientific limitations, the corresponding C
@@ -93,7 +93,7 @@ guides apply unchanged:
 | Python operations | Contract and interpretation |
 | --- | --- |
 | Normalisation, resampling, differences, SG, baseline/background and spike correction | [Python signals reference](python-signals.md), [signals](signals.md), [smoothing](smoothing.md) |
-| PCA, extraction, metrics, fitting, MCR and generic draw operations | [Python analysis reference](python-analysis.md) |
+| PCA, extraction, metrics, fitting, MCR, PLS1 and generic draw operations | [Python analysis reference](python-analysis.md) |
 | Kalman filtering/smoothing/paths and all three Bayesian model families | [Python model reference](python-models.md) |
 | Storage, QR and seeded local draws | `help(itauba.Array)`, `help(itauba.lstsq)`, native RNG docstrings |
 

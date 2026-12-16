@@ -60,9 +60,7 @@ The Linux cloud validation for this change includes:
 - Shared prefix installation imported without `LD_LIBRARY_PATH`; a static wheel
   installed in a clean environment; and an external CMake consumer using the
   wheel's exported C development prefix.
-- Automatic fetching of the exact pinned Curupixa commit, an offline source
-  override, installed-package discovery, and a parent project adding both
-  Curupixa and Itauba as subdirectories.
+- Automatic source fetching, an offline source override, installed-package discovery, and a parent project adding both Curupixa and Itauba as subdirectories. The current source configuration tracks Curupixa's upstream `origin/main`. [Build options](dynamic-library.md)
 
 The Python tests compare FCLS with an analytic constrained solution, PCA with
 known scatter, interpolation and derivatives with exact polynomials, and Kalman

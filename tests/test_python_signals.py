@@ -73,6 +73,18 @@ class SignalBindings(unittest.TestCase):
         self.assertEqual(error.report[0]["reason"], it.StopReason.LIMIT)
         self.assertEqual(error.report[0]["iterations"], 1)
 
+    def test_adaptive_baseline_dispatch(self):
+        line = [1 + .2*j for j in range(21)]
+        for method in ("arpls", "airpls"):
+            with self.subTest(method=method):
+                estimate = it.run_model(method, line, estimate=True)
+                direct = it.baseline(line, options={"method": method})
+                corrected = it.run_model(method, line)
+                self.assertEqual(estimate["values"].tolist(), direct["values"].tolist())
+                self.assertVectorClose(corrected["values"].tolist()[0], [0]*len(line), places=7)
+        with self.assertRaises(TypeError):
+            it.run_model("arpls", line, options={"method": "airpls"})
+
     def test_despike_mask_and_percentile(self):
         peak = [2, 2, 2, 2, 20, 2, 2, 2, 2]
         corrected = it.despike(peak, threshold=8)

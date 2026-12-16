@@ -8,10 +8,12 @@ linker to include every declared function.
 
 | Your task | Include | What it supplies |
 | --- | --- | --- |
+| Choose a model at runtime | `<itauba/model.h>` | [Common model dispatch and catalogue](models.md) |
 | Own matrices, solve a small regression, manage random state | `<itauba/core.h>` | Storage, status, controls, QR, explicit local RNG |
 | Transform, smooth or correct each row signal | `<itauba/signal.h>` | Normalisation, resampling, SG, LOWESS, splines, baselines, spikes, backgrounds |
 | Summarise a matrix, fit PCA or select observed components | `<itauba/analysis.h>` | Integration, distances, entropy, PCA, N-FINDR/ATGP/PPI/VCA/FIPPI, row-lag summaries |
-| Fit known references or estimate factors | `<itauba/unmix.h>` | UCLS/NNLS/FCLS and MCR-ALS |
+| Fit known references or estimate factors | `<itauba/unmix.h>` | UCLS/NNLS/FCLS and two MCR-ALS variants |
+| Fit a labelled spectral calibration | `<itauba/calibration.h>` | Centred PLS1 and prediction |
 | Infer states over ordered observation rows | `<itauba/kalman.h>` | Filtering, RTS smoothing and posterior trajectories |
 | Fit a posterior factor, baseline or reference model | `<itauba/bayes.h>` | The three explicitly different Bayesian models and chain diagnostics |
 | Summarise or transform supplied draws | `<itauba/uncertainty.h>` | Intervals, threshold fractions, callbacks and selection ensembles |
@@ -46,7 +48,7 @@ only a ratio needs no numerical-method header beyond `uncertainty.h`.
 
 ## Declaration dependencies versus linked code
 
-All six specialised task headers use `core.h`. `uncertainty.h` also includes
+The specialised task headers use `core.h`. `uncertainty.h` also includes
 `analysis.h` because the ensemble signature names its selector/options types.
 This does not make generic summaries call PCA or extraction. Bayesian
 declarations depend only on core types; the standalone spline posterior's
@@ -64,6 +66,7 @@ the smaller public header set:
 | `analysis.c`, `analysis_metrics.c`, `analysis_timeseries.c` | PCA, vector/integration summaries, ordered-row summaries |
 | `analysis_selection.c`, `analysis_extraction.c` | N-FINDR/ATGP/PPI and VCA/FIPPI |
 | `unmix.c`, `kalman.c` | Constrained factor fits and state-space inference |
+| `calibration.c`, `model.c` | PLS1 calibration and common model dispatch |
 | `uncertainty.c`, `uncertainty_selection.c` | Generic draw operations and extraction-dependent ensembles |
 | `bayes.c`, `bayes_smoothing.c`, `bayes_extended.c` | Separate probabilistic models |
 
@@ -78,8 +81,7 @@ directory. For example, a draw-summary-only executable can compile `core.c`
 and `uncertainty.c`; a band-integral executable can compile `core.c` and
 `analysis_metrics.c`. Normalisation/interpolation share `signal.c` with SG and therefore
 also require `core_linalg.c`, `core_foundation.c` and the Curupixa QR kernel, but not
-`core_svd.c` or any sampler. This is a real source
-dependency, not something an additional include can resolve.
+`core_svd.c` or any sampler. `ita_model_run` can call every enabled model, so using it in a statically linked executable can bring in the solver objects referenced by the dispatcher. The narrow functions remain available for small static consumers.
 
 Shared libraries contain all selected objects. To exclude Bayesian sampler
 implementations explicitly:
@@ -93,8 +95,8 @@ cmake --build build/basic-cmake --parallel 2
 ctest --test-dir build/basic-cmake --output-on-failure
 ```
 
-Their declarations remain installed, but calling an excluded function requires
-a full build. Make tracks the selection and replaces the archive to avoid stale
+Their declarations remain installed. The common catalogue marks excluded
+methods unavailable and returns `ITA_INVALID` for an unavailable selection. Make tracks the selection and replaces the archive to avoid stale
 members. No deterministic method calls a Bayesian sampler. Kalman inference
 and generic draw propagation remain available in the basic build.
 
@@ -133,9 +135,10 @@ existing xoshiro streams remain distinct and keep their own sequences.
 
 The C numerical runtime uses Curupixa's foundation and mathematical functions.
 There is no BLAS/LAPACK/ATLAS or sparse-library requirement. Python can be
-excluded explicitly. CMake first looks for an installed Curupixa package;
-otherwise it builds the pinned foundation source. Supply a local source
-directory for offline builds. CMake links `libm` on Unix and the platform
+excluded explicitly. CMake builds the current Curupixa `origin/main` by default
+and refreshes the source on configure. Supply `CURUPIXA_SOURCE_DIR` for existing
+source or use `ITAUBA_USE_SYSTEM_CURUPIXA=ON` to select an installed core.
+[Shared-library build](dynamic-library.md) CMake links `libm` on Unix and the platform
 C runtime elsewhere. Make is the Linux/ELF convenience build; CMake provides
 portable static/shared targets, installation and `itauba::itauba` exports.
 With `BUILD_TESTING=OFF`, no C++ compiler is needed. POSIX text examples default

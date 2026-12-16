@@ -75,17 +75,19 @@ Baseline options are:
 
 | Key | Default and meaning |
 |---|---|
-| `method` | `"asls"`; alternatives `"polynomial"`, `"rubberband"`, `"opening"`, or C enum codes 0–3. |
-| `lambda` | `1e5`, the positive AsLS penalty itself, not its logarithm. It penalises second differences on channel indices even when a physical axis is supplied. |
-| `asymmetry` | `.01`, the weight for positive residuals; negative residuals use `1-p`. |
+| `method` | `"asls"`; alternatives `"polynomial"`, `"rubberband"`, `"opening"`, `"arpls"`, `"airpls"` or C enum codes 0–5. |
+| `lambda` | `1e5`, the positive curvature penalty for AsLS, arPLS and airPLS. It acts on channel second differences. |
+| `asymmetry` | `.01`, AsLS only. Positive residuals use this weight and the other residuals use `1-p`. |
 | `order` | `3`, the polynomial degree, used only by polynomial fitting. |
 | `window` | `51`, an odd opening width in samples, used only by opening. It must fit the signal when opening is selected. |
-| `control` | `{max_iter:100, abs_tol:0, rel_tol:1e-8}`; AsLS tests objective/change, polynomial fitting tests baseline change. See the algorithm guide for exact quantities. |
+| `control` | `{max_iter:100, abs_tol:0, rel_tol:1e-8}` for AsLS and polynomial fitting. arPLS and airPLS default to `{max_iter:50, abs_tol:0, rel_tol:1e-3}`. [Method-specific stopping quantities](signals.md#penalised-baselines) |
 
 The axis defaults to sample indices. Rubberband and polynomial fitting can use
-physical coordinates; AsLS and opening use index-based penalties/windows. At
-least three columns are required. Iteration-limit/increase exceptions retain the
-same dictionary structure as a successful return.
+physical coordinates. The three penalised methods and morphological opening use
+channel indices. At least three columns are required. Convergence exceptions
+can retain the same dictionary structure as a successful return. With the
+common API, `itauba.run_model("arpls", x)` returns the signed correction and
+`itauba.run_model("arpls", x, estimate=True)` returns the baseline.
 
 `despike(x, axis=None, window=5, max_width=1, threshold=6)` returns
 `{"values": Array, "mask": Array}`. Both arrays have the input shape; the mask

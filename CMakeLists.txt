@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Leonardo de Oliveira Martins; SPDX-License-Identifier: MIT
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.21)
 project(itauba VERSION 0.1.0 LANGUAGES C)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -16,37 +16,33 @@ endif()
 option(ITAUBA_WITH_BAYES "Build Bayesian sampling modules" ON)
 option(ITAUBA_BUILD_PYTHON "Build the native CPython package alongside the C library" ON)
 set(CURUPIXA_SOURCE_DIR "" CACHE PATH "Existing Curupixa checkout, for offline or coordinated development")
+option(ITAUBA_USE_SYSTEM_CURUPIXA "Use an installed Curupixa core instead of updating from upstream" OFF)
 
-# Only the portable numerical foundation is a dependency. An installed package
-# takes precedence; the pinned source fallback avoids a separate manual install.
-# The source override permits fully offline builds and never updates its checkout.
+# Only the portable numerical foundation is a dependency. Configure from the
+# upstream branch by default. Explicit source overrides use the checkout as-is.
 if(TARGET curupixa::core)
   # A parent project may already use full Curupixa. Reuse its core target
   # without changing any of the parent's domain-layer build options.
-elseif(CURUPIXA_SOURCE_DIR)
+elseif(ITAUBA_USE_SYSTEM_CURUPIXA AND NOT CURUPIXA_SOURCE_DIR)
+  # Wheels ship the archive, headers and notices of their static foundation.
+  if(SKBUILD)
+    message(FATAL_ERROR "Python wheels build Curupixa from source. Use CURUPIXA_SOURCE_DIR for a local checkout.")
+  endif()
+  find_package(curupixa 0.2 CONFIG REQUIRED COMPONENTS core)
+else()
   set(CURUPIXA_BUILD_PHYLOGENETICS OFF CACHE BOOL "" FORCE)
   set(CURUPIXA_BUILD_GENE_SPECIES OFF CACHE BOOL "" FORCE)
   set(CURUPIXA_BUILD_INFERENCE OFF CACHE BOOL "" FORCE)
   set(CURUPIXA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
-  add_subdirectory("${CURUPIXA_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/curupixa")
-else()
-  # A wheel must carry its foundation archive, headers and notices. Reusing an
-  # installed package would omit those files and could introduce a runtime DLL.
-  if(NOT SKBUILD)
-    find_package(curupixa 0.2 CONFIG QUIET COMPONENTS core)
-  endif()
-  if(NOT TARGET curupixa::core)
+  if(CURUPIXA_SOURCE_DIR)
+    add_subdirectory("${CURUPIXA_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/curupixa")
+  else()
     include(FetchContent)
-    set(CURUPIXA_BUILD_PHYLOGENETICS OFF CACHE BOOL "" FORCE)
-    set(CURUPIXA_BUILD_GENE_SPECIES OFF CACHE BOOL "" FORCE)
-    set(CURUPIXA_BUILD_INFERENCE OFF CACHE BOOL "" FORCE)
-    set(CURUPIXA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(CURUPIXA_INSTALL ${ITAUBA_INSTALL} CACHE BOOL "" FORCE)
     FetchContent_Declare(curupixa
       GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
-      GIT_TAG 4c6819be1af6b0463c21d93f4814199b24644eb3
-      GIT_SHALLOW FALSE)
+      GIT_TAG origin/main
+      GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(curupixa)
   endif()
 endif()
@@ -65,6 +61,7 @@ endif()
 add_library(itauba ${itauba_sources})
 add_library(itauba::itauba ALIAS itauba)
 target_compile_features(itauba PUBLIC c_std_99)
+target_compile_definitions(itauba PRIVATE ITAUBA_WITH_BAYES=$<BOOL:${ITAUBA_WITH_BAYES}>)
 set_target_properties(itauba PROPERTIES C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
   WINDOWS_EXPORT_ALL_SYMBOLS ON)
 if(APPLE)
@@ -271,8 +268,10 @@ install(TARGETS itauba EXPORT itaubaTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES LICENSE README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
-install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING PATTERN "*.md")
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME README-project.md)
+install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING
+  PATTERN "*.md" PATTERN "*.html" PATTERN "*.css" PATTERN "*.png" PATTERN "*.py" PATTERN "*.c" PATTERN ".nojekyll")
 install(EXPORT itaubaTargets NAMESPACE itauba:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/itauba)
 configure_package_config_file(cmake/itaubaConfig.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/itaubaConfig.cmake"

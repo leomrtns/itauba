@@ -65,7 +65,9 @@ indices. A supplied axis must be finite and strictly increasing. Both calls use
 `asymmetry=.01`, and a maximum of 100 iterations. Reports, if requested, have
 one entry per input row.
 
-### Asymmetric least squares
+### Penalised baselines
+
+#### Asymmetric least squares
 
 For a row `y`, AsLS minimises
 
@@ -96,6 +98,15 @@ relative check starts after the second iteration. A detected objective increase
 larger than `1e-8*max(1, previous objective)` reports `ITA_INCREASE`, never
 convergence. Extreme `lambda` values can cause finite-precision factorisation
 failure; `ITA_NUMERIC` reports this rather than silently changing the penalty.
+
+#### Adaptive reweighting
+arPLS and airPLS reuse the banded Whittaker solve with weights that depend on residual magnitude. Start with unit weights. Both use the same channel-index second differences as AsLS. For a penalised baseline, the smoothness parameter must be positive. `ita_baseline_options_for(ITA_BASELINE_ARPLS)` and `ita_baseline_options_for(ITA_BASELINE_AIRPLS)` initialise `lambda=1e5` and `control={50,0,1e-3}`.
+
+arPLS estimates the mean $m$ and sample standard deviation $s$ of the strictly negative residuals $r=y-b$. For positive spread the new weight is $1/[1+\exp(2(r+m)/s-4)]$. Residuals above the noise scale contribute progressively less to the baseline. If the spread is zero, the implementation uses the limiting step with the logistic's value at equality. With no negative residuals it keeps the weights. The absolute tolerance bounds the Euclidean norm of the change in weights and the relative tolerance scales that bound by the preceding weight norm. The report records the weighted sum of squared residuals plus the curvature penalty for the last solved weights.
+
+airPLS calculates the negative-residual mass $a$, the sum of $-r$ for strictly negative residuals. It stops if $a=0$, if the absolute tolerance is met, or when $a$ divided by the input row's L1 norm meets the relative tolerance. Otherwise at iteration $t$, negative residuals receive weight $\exp(t(-r)/a)$ and other weights are zero. Both endpoints receive $\exp(-t q/a)$, where $q$ is the smallest magnitude among the negative residuals. This uses the authors' correction for the exponent sign on interior weights and the endpoint convention in their reference implementation. Itauba rescales the entire next weighted system, including its penalty, to avoid overflow. The report objective is $a$, in amplitude units.
+
+Both adaptive methods return an exactly affine row directly. An iteration limit returns the last solved baseline or signed correction with `ITA_CONVERGENCE`. If an updated weight system becomes numerically unusable after a successful solve, the same status retains the previous solved row with reason `ITA_STOP_NUMERIC`. An initial solve without any usable row returns `ITA_NUMERIC`. Adaptive objectives depend on the latest weights or residuals. Inspect the per-row stopping reason and the corrected spectra when tuning smoothness. See [the spectral tutorial](spectral-tutorial.md) for an arPLS fit with known synthetic baseline. [Baek et al.](https://doi.org/10.1039/C4AN01061B) · [Zhang et al.](https://doi.org/10.1039/B922045C) · [Authors' airPLS correction and endpoint convention](https://github.com/zmzhang/airPLS/issues/8)
 
 ### Iterative polynomial clipping
 
@@ -182,7 +193,7 @@ is allowed; its scientific interpretation is the caller's responsibility.
 residual matrix, and a stopping report. At every completed iteration,
 
 \[
- X_{ij}=\text{row_effects}_i+\text{column_effects}_j+\text{residual}_{ij}.
+ X_{ij}=\text{row\_effects}_i+\text{column\_effects}_j+\text{residual}_{ij}.
 \]
 
 The overall level is absorbed in the effects; no intercept is lost. Effects
@@ -218,8 +229,8 @@ be scaled deliberately.
 These routines are original C implementations from the mathematical definitions.
 Specimage's supported functions and migration notes were inspected as behavioural
 references; their source was not copied. Curupixa's current module conventions
-informed the header layout, ownership and status interface. Neither repository is
-a dependency.
+informed the header layout, ownership and status interface. The numerical core
+links the Curupixa foundation.
 
 - Savitzky, A. and Golay, M.J.E. (1964). Smoothing and differentiation of data by
   simplified least squares procedures. *Analytical Chemistry* 36, 1627–1639.
@@ -227,6 +238,8 @@ a dependency.
 - Eilers, P.H.C. and Boelens, H.F.M. (2005). *Baseline correction with asymmetric
   least squares smoothing*. Leiden University technical report. The second
   differences and asymmetric quadratic criterion are the relevant definitions.
+- Baek, S.-J., Park, A., Ahn, Y.-J. and Choo, J. (2015). Baseline correction using asymmetrically reweighted penalized least squares smoothing. *Analyst* **140**, 250–257. [DOI 10.1039/C4AN01061B](https://doi.org/10.1039/C4AN01061B)
+- Zhang, Z.-M., Chen, S. and Liang, Y.-Z. (2010). Baseline correction using adaptive iteratively reweighted penalized least squares. *Analyst* **135**, 1138–1146. [DOI 10.1039/B922045C](https://doi.org/10.1039/B922045C)
 - Lieber, C.A. and Mahadevan-Jansen, A. (2003). Automated method for subtraction of
   fluorescence from biological Raman spectra. *Applied Spectroscopy* 57,
   1363–1367. [doi:10.1366/000370203322554518](https://doi.org/10.1366/000370203322554518).

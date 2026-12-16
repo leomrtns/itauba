@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Itauba documentation for spectral correction, unmixing and calibration">
+  <title>Itauba documentation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/themes/vue.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
+  <style>
+    :root { --theme-color: #17665c; }
+    .markdown-section { max-width: 1050px; }
+    .markdown-section img { display: block; height: auto; }
+    .markdown-section td { vertical-align: top; }
+    .markdown-section .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25em 0; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <noscript>Open the <a href="README.md">Markdown documentation</a> to read this site without JavaScript.</noscript>
+  <script>
+    window.$docsify = {
+      name: 'Itauba',
+      repo: 'leomrtns/itauba',
+      loadSidebar: true,
+      subMaxLevel: 2,
+      auto2top: true,
+      search: { paths: 'auto', placeholder: 'Search documentation' },
+      markdown: function (marked, renderer) {
+        const link = renderer.link;
+        // Preserve source links in both GitHub's Markdown view and the deployed docs subtree.
+        renderer.link = function (href, title, text) {
+          if (href.startsWith('../')) {
+            href = 'https://github.com/leomrtns/itauba/blob/main/' + href.slice(3);
+          } else if (/^figures\/.*\.(c|py)$/.test(href)) {
+            href = new URL(href, document.baseURI).href;
+          }
+          return link.call(this, href, title, text);
+        };
+        marked.setOptions({ renderer });
+        return marked;
+      },
+      plugins: [function (hook) {
+        hook.beforeEach(function (markdown) {
+          if (!window.katex) return markdown;
+          // Render display equations before Markdown consumes LaTeX escapes.
+          const blocks = /(^```[\s\S]*?^```[^\n]*$)|^[ \t]*(?:\\\[|\$\$)[ \t]*\n([\s\S]*?)\n^[ \t]*(?:\\\]|\$\$)[ \t]*$/gm;
+          return markdown.replace(blocks, function (original, code, equation) {
+            if (code) return original;
+            const rendered = window.katex.renderToString(equation.trim(), {displayMode: true, throwOnError: false});
+            return '\n\n<div class="display-math">' + rendered + '</div>\n\n';
+          });
+        });
+        hook.doneEach(function () {
+          const article = document.querySelector('.markdown-section');
+          if (article && window.renderMathInElement) {
+            window.renderMathInElement(article, {
+              delimiters: [
+                { left: '$$', right: '$$', display: true },
+                { left: '$', right: '$', display: false }
+              ],
+              throwOnError: false
+            });
+          }
+        });
+      }]
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/contrib/auto-render.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/docsify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/plugins/search.min.js"></script>
+</body>
+</html>

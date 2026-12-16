@@ -27,7 +27,7 @@ typedef enum {
   ITA_OVERFLOW,    /**< An explicitly checked allocation-size product cannot be represented. */
   ITA_RANK,        /**< Required numerical linear/affine rank is absent. */
   ITA_NUMERIC,     /**< Unrepresentable arithmetic, unusable factorisation or random-draw failure. */
-  ITA_CONVERGENCE, /**< Finite iteration bound exhausted; consult the function's retention rule. */
+  ITA_CONVERGENCE, /**< Iteration stopped before convergence; consult the function's retention rule. */
   ITA_INCREASE     /**< An optimisation objective increased beyond its round-off allowance. */
 } ita_status;
 typedef enum {

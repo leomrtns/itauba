@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins
  * SPDX-License-Identifier: MIT */
 /*! \file unmix.h
-   \brief Fit fixed reference signals or estimate factors by MCR-ALS.
+   \brief Fit fixed reference signals or estimate factors by classical or ridge-regularised MCR-ALS.
 
    Include this header alone for UCLS, NNLS, FCLS and deterministic MCR; core.h provides its matrix/status types. X is n*p, A is n*k and S
    is k*p, all row-major: X=A*S+residual. Add analysis.h only to obtain references by extraction; add bayes.h only when posterior sampling
@@ -21,8 +21,8 @@ extern "C" {
 typedef enum { ITA_UCLS = 0, ITA_NNLS, ITA_FCLS } ita_fit_method;
 typedef struct {
   ita_matrix *a, *s, *residual; /**< Owned n*k contributions, k*p signals and n*p signed errors. */
-  ita_report report;            /**< Total RSS and completed outer iterations for MCR. */
-  double *history;              /**< Initial total RSS followed by complete outer updates. */
+  ita_report report;            /**< Total objective and completed outer iterations for MCR. */
+  double *history;              /**< Initial total objective followed by complete outer updates. */
   size_t history_length;        /**< Number of valid entries, not reserved capacity. */
   /* Most recent nested solve; MCR's main report always counts completed outer iterations. NONE for a direct ita_fit result. */
   ita_report inner_report;
@@ -37,6 +37,12 @@ typedef struct {
   ita_control control;     /**< Outer total-RSS threshold and relative nonnegative RSS improvement. */
   ita_control inner;       /**< Per-response constrained solves: RSS and relative RSS improvement. */
 } ita_mcr_options;
+typedef struct {
+  ita_mcr_options
+      mcr;         /**< Constraints, initialisation and iteration controls. Tolerances use the penalised objective. */
+  double lambda_a; /**< Finite nonnegative weight on the squared Frobenius norm of all contributions. */
+  double lambda_s; /**< Finite nonnegative weight on the squared Frobenius norm of the free spectra. */
+} ita_ridge_mcr_options;
 
 /*! \brief Fit contributions against an exact fixed reference matrix.
    x is n*p, s is k*p with full row rank and 1<=k<=p. method chooses UCLS, NNLS or true FCLS; control may be NULL. out owns A n*k, copied S,
@@ -67,6 +73,19 @@ ita_mcr_options ita_mcr_options_default (void);
    errors leave NULL. Release with ita_unmix_result_free; local convergence does not establish uniqueness. */
 ita_status ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *options,
                     ita_unmix_result **out);
+
+/*! \brief Construct ridge-regularised MCR options.
+   Returns the standard MCR controls with lambda_a=lambda_s=1e-3 as starting values for unit-scale data. Select both weights on the scale of
+   the data and factors. */
+ita_ridge_mcr_options ita_ridge_mcr_options_default (void);
+
+/*! \brief Alternate ridge-regularised least-squares fits of contributions and free spectra.
+   x, n, p and k follow ita_mcr. options may be NULL for ridge defaults. The objective adds both weighted squared norms to reconstruction
+   RSS. Constraints, exact fixed spectra, result ownership and retention follow ita_mcr. out has data-only residuals, with penalised
+   objectives in the reports and history. The inner report covers the most recent subproblem and its applicable penalty. Two zero weights
+   recover ita_mcr. */
+ita_status ita_ridge_mcr (const double *x, size_t n, size_t p, size_t k, const ita_ridge_mcr_options *options,
+                          ita_unmix_result **out);
 
 #ifdef __cplusplus
 }

@@ -11,9 +11,9 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIMARY = ("core", "signal", "analysis", "unmix", "kalman", "bayes", "uncertainty")
-PROTOTYPE = re.compile(r"(?m)^(?:ita_\w+|void|double|const char \*)\s*(ita_\w+)\s*\(([^;]+)\);")
-DEFINITION = re.compile(r"(?m)^(?:static )?(?:void|int|size_t|double|long double|ita_\w+|PyObject \*|Py_ssize_t|PyMODINIT_FUNC|const (?:char|double) \*)\s*\n(\w+) \(")
+PRIMARY = ("model", "core", "signal", "analysis", "unmix", "calibration", "kalman", "bayes", "uncertainty")
+PROTOTYPE = re.compile(r"(?m)^(?:ita_\w+|void|size_t|double|const (?:char|ita_\w+) \*)\s*(ita_\w+)\s*\(([^;]+)\);")
+DEFINITION = re.compile(r"(?m)^(?:static )?(?:void|int|size_t|double|long double|ita_\w+|PyObject \*|Py_ssize_t|PyMODINIT_FUNC|const (?:char|double|ita_\w+) \*)\s*\n(\w+) \(")
 
 
 def preceding(text, offset):

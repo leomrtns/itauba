@@ -190,16 +190,16 @@ baseline_call (PyObject *module, PyObject *args, PyObject *kwargs, int correct)
   static char *keywords[] = {"x", "axis", "options", NULL};
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, "O|OO:baseline", keywords, &object, &axis_object, &options))
     return NULL;
-  ita_baseline_options opts = ita_baseline_default ();
   if (!itapy_check_keys (options, "method lambda asymmetry order window control max_iter abs_tol rel_tol")) return NULL;
   PyObject *method_object = options != Py_None ? PyDict_GetItemString (options, "method") : NULL;
-  const char *names[] = {"asls", "polynomial", "rubberband", "opening"};
-  int method = opts.method;
-  if (!signal_method (method_object, names, 4, &method) || !itapy_double (options, "lambda", &opts.lambda) ||
+  const char *names[] = {"asls", "polynomial", "rubberband", "opening", "arpls", "airpls"};
+  int method = ITA_BASELINE_ASLS;
+  if (!signal_method (method_object, names, sizeof names / sizeof *names, &method)) return NULL;
+  ita_baseline_options opts = ita_baseline_options_for ((ita_baseline_method)method);
+  if (!itapy_double (options, "lambda", &opts.lambda) ||
       !itapy_double (options, "asymmetry", &opts.asymmetry) || !itapy_size (options, "order", &opts.order) ||
       !itapy_size (options, "window", &opts.window) || !signal_control (options, &opts.control))
     return NULL;
-  opts.method = (ita_baseline_method)method;
   itapy_input x = {0}, axis = {0};
   if (!itapy_input_get (object, &x, "x") || !signal_axis (axis_object, x.cols, &axis)) goto fail;
   ita_report *reports = calloc (x.rows, sizeof *reports);
@@ -683,8 +683,9 @@ PyMethodDef itapy_signal_methods[] = {
      "amplitude/axis**derivative; boundary windows interpolate."},
     {"baseline", (PyCFunction)(void (*) (void))py_baseline, METH_VARARGS | METH_KEYWORDS,
      "baseline(x, axis=None, options=None) -> dict\n\nReturn values and per-row reports. Options: "
-     "method (asls/polynomial/rubberband/opening), lambda, asymmetry, order, window, control. AsLS "
-     "uses index curvature. Limits raise ConvergenceError retaining result."},
+     "method (asls/arpls/airpls/polynomial/rubberband/opening), lambda, asymmetry, order, window, control. "
+     "AsLS, arPLS, airPLS and opening use sample indices. Defaults depend on the method. "
+     "Limits raise ConvergenceError retaining result."},
     {"baseline_correct", (PyCFunction)(void (*) (void))py_baseline_correct, METH_VARARGS | METH_KEYWORDS,
      "baseline_correct(x, axis=None, options=None) -> dict\n\nSubtract baseline, preserving signed "
      "residuals. See baseline for options, values and per-row stopping reports."},

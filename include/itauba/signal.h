@@ -65,15 +65,17 @@ typedef enum {
   ITA_BASELINE_ASLS,
   ITA_BASELINE_POLYNOMIAL,
   ITA_BASELINE_RUBBERBAND,
-  ITA_BASELINE_OPENING
+  ITA_BASELINE_OPENING,
+  ITA_BASELINE_ARPLS,
+  ITA_BASELINE_AIRPLS
 } ita_baseline_method;
 typedef struct {
   ita_baseline_method method;
-  double lambda;       /**< Positive AsLS index-curvature penalty, not log(lambda). */
+  double lambda;       /**< Positive index-curvature penalty for AsLS, arPLS and airPLS. */
   double asymmetry;    /**< AsLS positive-residual weight in (0,1); negative residuals use 1-p. */
   size_t order;        /**< Polynomial degree, less than cols; ignored by other methods. */
   size_t window;       /**< Odd opening width in samples, 3..cols; ignored by other methods. */
-  ita_control control; /**< AsLS: objective/change; polynomial: baseline change. See docs/signals.md. */
+  ita_control control; /**< Method-specific stopping tolerances. See docs/signals.md. */
 } ita_baseline_options;
 
 /*! \brief Construct AsLS baseline options.
@@ -81,10 +83,16 @@ typedef struct {
    selected method are interpreted. Tolerance quantities differ between AsLS and polynomial clipping; see docs/signals.md. */
 ita_baseline_options ita_baseline_default (void);
 
+/*! \brief Construct baseline options for the selected method.
+   method is copied into the result. arPLS and airPLS use lambda=1e5 and control={50,0,1e-3}. Other methods
+   use the values from ita_baseline_default. Set the opening window or polynomial order to suit short rows. */
+ita_baseline_options ita_baseline_options_for (ita_baseline_method method);
+
 /*! \brief Estimate an independently owned baseline for every row.
    x is rows*cols, cols>=3; axis has cols increasing coordinates or NULL for indices. options may be NULL for defaults. out owns rows*cols;
-   optional reports has rows writable entries. ITA_CONVERGENCE/ITA_INCREASE retain final iterates, all other errors leave *out=NULL. Destroy
-   every non-NULL result with ita_matrix_free. */
+   optional reports has rows writable entries. ITA_CONVERGENCE/ITA_INCREASE retain final iterates. arPLS and airPLS also return
+   ITA_CONVERGENCE with ITA_STOP_NUMERIC if a later reweighting makes a solve numerically unusable. Other errors leave *out=NULL.
+   Destroy every non-NULL result with ita_matrix_free. */
 ita_status ita_baseline (const double *x, size_t rows, size_t cols, const double *axis,
                          const ita_baseline_options *options, ita_matrix **out, ita_report *reports);
 

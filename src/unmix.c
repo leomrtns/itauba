@@ -192,6 +192,35 @@ check_design (const double *s, size_t p, size_t k)
   return status;
 }
 
+/* Fit each row. A padded design has q>p and caller-owned scratch to append its zero targets. */
+static ita_status
+fit_rows (const double *x, size_t n, size_t p, const double *s, size_t q, size_t k, ita_fit_method method,
+          const ita_control *control, double *a, ita_report *report, double *scratch)
+{
+  *report = (ita_report){ITA_STOP_NONE, 0, INFINITY};
+  ita_status status = check_design (s, q, k);
+  if (status != ITA_OK) return status;
+  if (scratch) memset (scratch + p, 0, (q - p) * sizeof (double));
+  ita_status overall = ITA_OK;
+  report->objective = 0;
+  report->reason = method == ITA_UCLS ? ITA_STOP_DIRECT : ITA_STOP_RELATIVE;
+  for (size_t i = 0; i < n; ++i) {
+    ita_report row;
+    const double *target = x + i * p;
+    if (scratch) { memcpy (scratch, target, p * sizeof (double)); target = scratch; }
+    status = solve_row (target, s, q, k, method, control, a + i * k, &row);
+    if (status != ITA_OK && status != ITA_CONVERGENCE) { *report = row; return status; }
+    report->iterations = report->iterations > row.iterations ? report->iterations : row.iterations;
+    report->objective += row.objective;
+    if (!isfinite (report->objective)) { report->reason = ITA_STOP_NUMERIC; return ITA_NUMERIC; }
+    if (status == ITA_CONVERGENCE) {
+      overall = status;
+      report->reason = ITA_STOP_LIMIT;
+    } else if (overall == ITA_OK && row.reason == ITA_STOP_ABSOLUTE) report->reason = ITA_STOP_ABSOLUTE;
+  }
+  return overall;
+}
+
 /* Fit fixed references into caller-owned coefficient storage. */
 ita_status
 ita_fit_into (const double *x, size_t n, size_t p, const double *s, size_t k, ita_fit_method method,
@@ -203,24 +232,7 @@ ita_fit_into (const double *x, size_t n, size_t p, const double *s, size_t k, it
   if (!a || !report || !ita_valid (x, n, p) || !ita_valid (s, k, p) || k > p || !ita_product (n, k, sizeof (double)) ||
       !ita_control_valid (c) || method < ITA_UCLS || method > ITA_FCLS)
     return ITA_INVALID;
-  ita_status status = check_design (s, p, k);
-  if (status != ITA_OK) return status;
-  ita_status overall = ITA_OK;
-  report->objective = 0;
-  report->reason = method == ITA_UCLS ? ITA_STOP_DIRECT : ITA_STOP_RELATIVE;
-  for (size_t i = 0; i < n; ++i) {
-    ita_report row;
-    status = solve_row (x + i * p, s, p, k, method, c, a + i * k, &row);
-    if (status != ITA_OK && status != ITA_CONVERGENCE) { *report = row; return status; }
-    report->iterations = report->iterations > row.iterations ? report->iterations : row.iterations;
-    report->objective += row.objective;
-    if (!isfinite (report->objective)) { report->reason = ITA_STOP_NUMERIC; return ITA_NUMERIC; }
-    if (status == ITA_CONVERGENCE) {
-      overall = status;
-      report->reason = ITA_STOP_LIMIT;
-    } else if (overall == ITA_OK && row.reason == ITA_STOP_ABSOLUTE) report->reason = ITA_STOP_ABSOLUTE;
-  }
-  return overall;
+  return fit_rows (x, n, p, s, p, k, method, c, a, report, NULL);
 }
 
 /* Destroy fixed-fitting or MCR factors, residuals and history. */
@@ -296,17 +308,65 @@ ita_mcr_options_default (void)
   return options;
 }
 
-/* Alternate contribution and free-signal fits with optional fixed references. Fit initial contributions, alternate free signals and
-   contributions, then record complete outer RSS. A nested limit restores the saved complete factors; no partial update enters history. */
-ita_status
-ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *options, ita_unmix_result **out)
+/* Add the ridge rows to a design stored with columns as contiguous arrays. */
+static void
+ridge_rows (double *design, size_t rows, size_t cols, double weight)
+{
+  double diagonal = sqrt (weight);
+  for (size_t h = 0; h < cols; ++h) {
+    double *extra = design + h * (rows + cols) + rows;
+    memset (extra, 0, cols * sizeof (double));
+    extra[h] = diagonal;
+  }
+}
+
+/* Fit contributions with an optional augmented design, reusing the outer solver's workspace. */
+static ita_status
+mcr_contributions (const double *x, const ita_control *control, ita_fit_method method, double lambda_a,
+                   ita_unmix_result *result, double *design, double *target, ita_report *report)
+{
+  const double *s = result->s->data;
+  size_t n = result->a->rows, p = result->s->cols, k = result->s->rows;
+  if (lambda_a == 0) return ita_fit_into (x, n, p, s, k, method, control, result->a->data, report);
+
+  size_t q = p + k;
+  for (size_t h = 0; h < k; ++h) memcpy (design + h * q, s + h * p, p * sizeof (double));
+  ridge_rows (design, p, k, lambda_a);
+  return fit_rows (x, n, p, design, q, k, method, control, result->a->data, report, target);
+}
+
+/* Keep data-only residuals in the result and compute the full objective for the stopping rule and history. */
+static double
+mcr_objective (const double *x, ita_unmix_result *result, size_t fixed_count, double lambda_a, double lambda_s)
+{
+  long double value = result_residual (x, result);
+  size_t k = result->s->rows, p = result->s->cols;
+  if (lambda_a > 0) {
+    long double scale = sqrtl (lambda_a);
+    for (size_t z = 0; z < result->a->rows * k; ++z) {
+      long double scaled = scale * result->a->data[z];
+      value += scaled * scaled;
+    }
+  }
+  if (lambda_s > 0) {
+    long double scale = sqrtl (lambda_s);
+    for (size_t z = fixed_count * p; z < k * p; ++z) {
+      long double scaled = scale * result->s->data[z];
+      value += scaled * scaled;
+    }
+  }
+  return (double)value;
+}
+
+/* Alternate fits, recording complete objectives. A nested limit restores the saved complete factors. */
+static ita_status
+mcr_solve (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *o, double lambda_a, double lambda_s,
+           ita_unmix_result **out)
 {
   if (!out) return ITA_INVALID;
   *out = NULL;
-  ita_mcr_options defaults = ita_mcr_options_default ();
-  const ita_mcr_options *o = options ? options : &defaults;
-  if (!ita_valid (x, n, p) || !k || k > n || k > p || o->fixed_count > k ||
-      (o->fixed_count && !ita_valid (o->fixed, o->fixed_count, p)) ||
+  if (!isfinite (lambda_a) || lambda_a < 0 || !isfinite (lambda_s) || lambda_s < 0 || !ita_valid (x, n, p) || !k ||
+      k > n || k > p || o->fixed_count > k || (o->fixed_count && !ita_valid (o->fixed, o->fixed_count, p)) ||
       (o->initial_s && !ita_valid (o->initial_s, k, p)) || !ita_control_valid (&o->control) ||
       !ita_control_valid (&o->inner) || (o->closure && !o->nonnegative) || o->control.max_iter == SIZE_MAX)
     return ITA_INVALID;
@@ -317,13 +377,17 @@ ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *o
     if (o->initial_s)
       for (size_t z = 0; z < k * p; ++z) if (o->initial_s[z] < 0) return ITA_INVALID;
   }
+  size_t free_count = k - o->fixed_count;
+  size_t extra_a = lambda_a > 0 ? k : 0;
+  size_t extra_s = lambda_s > 0 ? free_count : 0;
+  if (p > SIZE_MAX - extra_a || n > SIZE_MAX - extra_s) return ITA_OVERFLOW;
+  size_t contribution_rows = p + extra_a, signal_rows = n + extra_s;
+  size_t max_dim = signal_rows > contribution_rows ? signal_rows : contribution_rows;
+  if (!ita_product (max_dim, k, sizeof (double))) return ITA_OVERFLOW;
   ita_unmix_result *result = NULL;
   ita_status status = result_new (n, p, k, &result);
   if (status != ITA_OK) return status;
   double *design = NULL, *target = NULL, *coef = NULL, *previous_s = NULL, *previous_a = NULL;
-  size_t free_count = k - o->fixed_count;
-  size_t max_dim = n > p ? n : p;
-  if (!ita_product (max_dim, k, sizeof (double))) { status = ITA_OVERFLOW; goto failed; }
   design = malloc (max_dim * k * sizeof (double));
   target = malloc (max_dim * sizeof (double));
   coef = malloc (k * sizeof (double));
@@ -345,15 +409,16 @@ ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *o
   }
   if (o->fixed_count) memcpy (result->s->data, o->fixed, o->fixed_count * p * sizeof (double));
   ita_fit_method method = o->closure ? ITA_FCLS : o->nonnegative ? ITA_NNLS : ITA_UCLS;
+  ita_fit_method signal_method = o->nonnegative ? ITA_NNLS : ITA_UCLS;
   ita_report inner;
-  status = ita_fit_into (x, n, p, result->s->data, k, method, &o->inner, result->a->data, &inner);
+  status = mcr_contributions (x, &o->inner, method, lambda_a, result, design, target, &inner);
   result->inner_report = inner;
   if (status != ITA_OK) {
     result->report = (ita_report){ITA_STOP_LIMIT, 0, inner.objective};
     if (status == ITA_CONVERGENCE) goto retained;
     goto failed;
   }
-  double old = result_residual (x, result);
+  double old = mcr_objective (x, result, o->fixed_count, lambda_a, lambda_s);
   if (!isfinite (old)) { status = ITA_NUMERIC; goto failed; }
   result->history[0] = old;
   result->history_length = 1;
@@ -367,17 +432,20 @@ ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *o
   for (size_t iteration = 0; iteration < o->control.max_iter; ++iteration) {
     memcpy (previous_s, result->s->data, k * p * sizeof (double));
     memcpy (previous_a, result->a->data, n * k * sizeof (double));
+    /* The free-signal design is shared by all ordinates in this update. */
+    for (size_t h = 0; h < free_count; ++h)
+      for (size_t i = 0; i < n; ++i) design[h * signal_rows + i] = result->a->data[i * k + o->fixed_count + h];
+    if (extra_s) { ridge_rows (design, n, free_count, lambda_s); memset (target + n, 0, extra_s * sizeof (double)); }
+    status = check_design (design, signal_rows, free_count);
+    if (status != ITA_OK) goto failed;
     /* Fit free signal ordinates independently with the fixed contribution removed. */
     for (size_t j = 0; j < p; ++j) {
       for (size_t i = 0; i < n; ++i) {
         target[i] = x[i * p + j];
         for (size_t h = 0; h < o->fixed_count; ++h)
           target[i] -= result->a->data[i * k + h] * result->s->data[h * p + j];
-        for (size_t h = 0; h < free_count; ++h) design[h * n + i] = result->a->data[i * k + o->fixed_count + h];
       }
-      ita_fit_method signal_method = o->nonnegative ? ITA_NNLS : ITA_UCLS;
-      status = check_design (design, n, free_count);
-      if (status == ITA_OK) status = solve_row (target, design, n, free_count, signal_method, &o->inner, coef, &inner);
+      status = solve_row (target, design, signal_rows, free_count, signal_method, &o->inner, coef, &inner);
       result->inner_report = inner;
       if (status != ITA_OK) {
         if (status == ITA_CONVERGENCE) goto inner_limited;
@@ -385,13 +453,13 @@ ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *o
       }
       for (size_t h = 0; h < free_count; ++h) result->s->data[(o->fixed_count + h) * p + j] = coef[h];
     }
-    status = ita_fit_into (x, n, p, result->s->data, k, method, &o->inner, result->a->data, &inner);
+    status = mcr_contributions (x, &o->inner, method, lambda_a, result, design, target, &inner);
     result->inner_report = inner;
     if (status != ITA_OK) {
       if (status == ITA_CONVERGENCE) goto inner_limited;
       goto failed;
     }
-    double value = result_residual (x, result);
+    double value = mcr_objective (x, result, o->fixed_count, lambda_a, lambda_s);
     result->history[result->history_length++] = value;
     result->report = (ita_report){ITA_STOP_NONE, iteration + 1, value};
     if (!isfinite (value)) { status = ITA_NUMERIC; goto failed; }
@@ -421,7 +489,7 @@ inner_limited:
   memcpy (result->a->data, previous_a, n * k * sizeof (double));
   result->report.reason = ITA_STOP_LIMIT;
 retained:
-  result->report.objective = result_residual (x, result);
+  result->report.objective = mcr_objective (x, result, o->fixed_count, lambda_a, lambda_s);
   if (!isfinite (result->report.objective)) { status = ITA_NUMERIC; goto failed; }
   if (!result->history_length) { result->history[0] = result->report.objective; result->history_length = 1; }
   *out = result;
@@ -439,4 +507,29 @@ failed:
   free (previous_a);
   ita_unmix_result_free (result);
   return status;
+}
+
+/* Fit the classical objective without penalties. */
+ita_status
+ita_mcr (const double *x, size_t n, size_t p, size_t k, const ita_mcr_options *options, ita_unmix_result **out)
+{
+  ita_mcr_options defaults = ita_mcr_options_default ();
+  return mcr_solve (x, n, p, k, options ? options : &defaults, 0, 0, out);
+}
+
+/* Construct ridge controls for unit-scale data. */
+ita_ridge_mcr_options
+ita_ridge_mcr_options_default (void)
+{
+  return (ita_ridge_mcr_options){ita_mcr_options_default (), 1e-3, 1e-3};
+}
+
+/* Fit contributions and free spectra against the ridge-regularised objective. */
+ita_status
+ita_ridge_mcr (const double *x, size_t n, size_t p, size_t k, const ita_ridge_mcr_options *options,
+               ita_unmix_result **out)
+{
+  ita_ridge_mcr_options defaults = ita_ridge_mcr_options_default ();
+  const ita_ridge_mcr_options *o = options ? options : &defaults;
+  return mcr_solve (x, n, p, k, &o->mcr, o->lambda_a, o->lambda_s, out);
 }

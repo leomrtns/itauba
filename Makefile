@@ -9,15 +9,12 @@ WITH_EXAMPLES ?= 1
 WITH_PYTHON ?= 1
 PYTHON ?= python3
 CMAKE ?= cmake
-# Supply a checkout for offline builds; otherwise CMake fetches its pinned core.
+# Supply a checkout for offline builds; otherwise CMake updates from upstream.
 CURUPIXA_SOURCE_DIR ?=
 BUILD ?= build
 CORE_PREFIX := $(abspath $(BUILD)/foundation-installed)
 CORE_LIBRARY := $(CORE_PREFIX)/lib/libcurupixa_core.a
-ifneq ($(strip $(CURUPIXA_SOURCE_DIR)),)
-CORE_INPUTS := $(wildcard $(CURUPIXA_SOURCE_DIR)/src/*.c $(CURUPIXA_SOURCE_DIR)/src/*.h $(CURUPIXA_SOURCE_DIR)/include/curupixa/*.h $(CURUPIXA_SOURCE_DIR)/CMakeLists.txt)
-endif
-CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include/curupixa
+CPPFLAGS += -Iinclude -I$(CORE_PREFIX)/include/curupixa -DITAUBA_WITH_BAYES=$(WITH_BAYES)
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -fPIC
 LDLIBS += -lm
@@ -52,10 +49,11 @@ $(BUILD):
 
 # Bootstrap just the independently installable foundation. The numerical library
 # has no Python dependency; WITH_PYTHON=0 never requests Python development files.
-$(CORE_LIBRARY): $(CORE_INPUTS) CMakeLists.txt | $(BUILD)
-	$(CMAKE) -S . -B $(BUILD)/foundation -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_curupixa=ON -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' -DCMAKE_INSTALL_PREFIX='$(CORE_PREFIX)' -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_C_FLAGS='$(CFLAGS)'
+# Configure on each invocation so the cached source follows the upstream branch.
+$(CORE_LIBRARY): FORCE | $(BUILD)
+	$(CMAKE) -S . -B $(BUILD)/foundation -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=OFF -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DITAUBA_USE_SYSTEM_CURUPIXA=OFF -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' -DCMAKE_INSTALL_PREFIX='$(CORE_PREFIX)' -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_C_FLAGS='$(CFLAGS)'
 	$(CMAKE) --build $(BUILD)/foundation --target curupixa_core
-	@if test -f $(BUILD)/foundation/curupixa/cmake_install.cmake; then $(CMAKE) --install $(BUILD)/foundation/curupixa; else $(CMAKE) --install $(BUILD)/foundation/_deps/curupixa-build; fi
+	$(CMAKE) --install $(if $(strip $(CURUPIXA_SOURCE_DIR)),$(BUILD)/foundation/curupixa,$(BUILD)/foundation/_deps/curupixa-build)
 
 # Changing module selection in the same BUILD directory must replace the archive,
 # since ar otherwise retains members removed from its input list.
@@ -84,9 +82,9 @@ $(BUILD)/check_allocation_extensions: tests/check_allocation_extensions.c $(BUIL
 
 examples: $(EXAMPLES)
 
-# Reuse the CMake extension build, including its platform-specific CPython suffix.
-python:
-	$(CMAKE) -S . -B $(BUILD)/python-build -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=ON -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_SOURCE_DIR='$(CURUPIXA_SOURCE_DIR)' -DPython3_EXECUTABLE='$(shell command -v $(PYTHON))'
+# Link the same foundation just installed by the C build into the extension.
+python: $(CORE_LIBRARY)
+	$(CMAKE) -S . -B $(BUILD)/python-build -DCMAKE_BUILD_TYPE=Release -DITAUBA_BUILD_PYTHON=ON -DITAUBA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DITAUBA_WITH_BAYES=$(if $(filter 0,$(WITH_BAYES)),OFF,ON) -DCURUPIXA_SOURCE_DIR= -DITAUBA_USE_SYSTEM_CURUPIXA=ON -Dcurupixa_DIR='$(CORE_PREFIX)/lib/cmake/curupixa' -DPython3_EXECUTABLE='$(shell command -v $(PYTHON))'
 	$(CMAKE) --build $(BUILD)/python-build --target _native
 
 $(BUILD)/itauba-%: examples/%.c examples/text_matrix.c examples/text_matrix.h $(BUILD)/libitauba.a
@@ -152,7 +150,10 @@ install: all
 	install -d $(DESTDIR)$(PREFIX)/share/licenses
 	cp -R $(CORE_PREFIX)/share/licenses/curupixa $(DESTDIR)$(PREFIX)/share/licenses/
 	$(if $(EXAMPLES),install -m 755 $(EXAMPLES) $(DESTDIR)$(PREFIX)/bin/,@echo 'Examples disabled')
-	install -m 644 LICENSE README.md docs/*.md $(DESTDIR)$(PREFIX)/share/doc/itauba/
+	install -m 644 LICENSE $(DESTDIR)$(PREFIX)/share/doc/itauba/
+	install -m 644 README.md $(DESTDIR)$(PREFIX)/share/doc/itauba/README-project.md
+	cd docs && find . -type f \( -name '*.md' -o -name '*.html' -o -name '*.css' -o -name '*.png' -o -name '*.py' -o -name '*.c' -o -name '.nojekyll' \) \
+		-exec sh -c 'target=$$1; shift; for source do dest="$$target/$$source"; install -d "$${dest%/*}" && install -m 644 "$$source" "$$dest" || exit; done' sh '$(abspath $(DESTDIR)$(PREFIX))/share/doc/itauba' {} +
 	sed 's|@PREFIX@|$(PREFIX)|g' itauba.pc.in > $(BUILD)/itauba.pc
 	install -m 644 $(BUILD)/itauba.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/
 	$(if $(filter 1,$(WITH_PYTHON)),DESTDIR='$(DESTDIR)' $(CMAKE) --install $(BUILD)/python-build --prefix '$(PREFIX)',@echo 'C-only installation selected')

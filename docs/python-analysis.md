@@ -133,6 +133,11 @@ remain exact, and residuals remain signed. Local convergence does not remove
 scale, permutation or broader factorisation ambiguity. See
 [unmixing and stopping criteria](unmixing.md).
 
+## Ridge MCR and PLS1
+`ridge_mcr(x, components, options=None)` has the same options and result structure as `mcr` plus independent, non-negative `lambda_a` and `lambda_s` parameters. Both default to 0.001. `report`, `inner_report` and `history` use the corresponding penalised objective. The residual matrix retains the signed data error. `itauba.run_model("ridge_mcr", x, components=2, options={"lambda_a": 0.01, "lambda_s": 0.01})` selects this fit through the common API. [Ridge MCR](unmixing.md#ridge-regularised-mcr-als)
+
+`pls1(x, y, components)` accepts one labelled response per observation and returns a dictionary with the fitted `model`, `components`, `report`, `mean` and `coefficients` arrays of shape `[1,p]`, and the scalar `intercept` and `response_mean`. `pls1_predict(fit, x)` accepts that dictionary or its retained `model`. The prediction matrix has one column. Fit through the common API with `itauba.run_model("pls1", x, y=y, components=2)`. [Calibration and validation](calibration.md)
+
 ## Propagating supplied uncertainty
 
 ```python

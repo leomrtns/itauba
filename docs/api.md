@@ -1,6 +1,6 @@
 # C API, storage and failures
 
-Choose one of the seven [task headers](architecture.md). `signal.h` includes
+Use [the common model entry point](models.md) for runtime selection, or choose a [task header](architecture.md) for direct calls. `signal.h` includes
 all deterministic row correction and smoothing; `analysis.h` includes every
 observed-component selector; `bayes.h` includes all three posterior models.
 The older method-specific headers are compatibility wrappers. Include multiple
@@ -14,7 +14,7 @@ Every public header compiles independently and contains C++ linkage guards. Dete
 
 Dense arrays are contiguous, row-major `double` values. For `X` with `n` observations and `p` variables, element `(i,j)` is `x[i*p+j]`. A vector is a one-row matrix for transformations. Components are rows of `S`, so `X = A S + R`, with `A` n-by-k, `S` k-by-p and `R` n-by-p. Dimensions are `size_t`, must be positive and must fit the implementation's size calculations. NaN and infinite inputs are rejected unless a particular function explicitly defines another rule.
 
-Axes are separate arrays. A physical axis must be finite and strictly increasing. It can represent time, wavelength, frequency or any other ordered coordinate; the library does not assume a particular unit. Where `NULL` is documented, an index axis `0,1,...,p-1` is used. Area normalisation and integration carry axis units. Adjacent differences are unscaled sample differences. Savitzky–Golay derivatives require uniform spacing and are in intensity per axis-unit to the derivative order. AsLS and the Bayesian second-difference baseline prior act on channel indices even if another operation uses physical coordinates. Resample first when a uniform-grid model is scientifically intended.
+Axes are separate arrays. A physical axis must be finite and strictly increasing. It can represent time, wavelength, frequency or any other ordered coordinate; the library does not assume a particular unit. Where `NULL` is documented, an index axis `0,1,...,p-1` is used. Area normalisation and integration carry axis units. Adjacent differences are unscaled sample differences. Savitzky–Golay derivatives require uniform spacing and are in intensity per axis-unit to the derivative order. AsLS, arPLS, airPLS and the Bayesian second-difference baseline prior act on channel indices even if another operation uses physical coordinates. Resample first when a uniform-grid model is scientifically intended.
 
 Local background correction has either supplied neighbour indices and non-negative weights, or general Euclidean coordinates with any positive dimension and an explicit background-selection mask. It has no image-coordinate convention. Coordinate units and scaling determine which neighbours are close.
 
@@ -26,7 +26,7 @@ Convenience transformations return an allocated `ita_matrix *`. Its `rows`, `col
 
 Compound results own their nested allocations. Destroy an `ita_unmix_result` with `ita_unmix_result_free`, an `ita_polish` with `ita_polish_free`, PCA and extraction results with their documented destruction functions, and an `ita_bayes_result` with `ita_bayes_result_free`. Spline, Kalman, extended posterior and draw-summary results also have dedicated destructors named in their headers. The despiking mask is a separate byte array released with `ita_free`. Never mix a compound result's destructor with manual destruction of its fields.
 
-Allocation-returning calls initialise their result pointer to `NULL` before validation. Optimisation interfaces explicitly document exceptions where `ITA_CONVERGENCE` or `ITA_INCREASE` returns an owned final iterate. Inspect the status before using the result, and destroy every non-NULL result, including these diagnostic iterates. A caller-owned output may contain partial work on error and should be disregarded unless the interface states otherwise.
+Allocation-returning calls initialise their result pointer to `NULL` before validation. `ita_model_result_free` destroys any result returned through `ita_model_run`, including its typed payload and auxiliary diagnostics. Optimisation interfaces explicitly document exceptions where `ITA_CONVERGENCE` or `ITA_INCREASE` returns an owned final iterate. Inspect the status before using the result, and destroy every non-NULL result, including these diagnostic iterates. A caller-owned output may contain partial work on error and should be disregarded unless the interface states otherwise.
 
 ## Recoverable status and stopping controls
 

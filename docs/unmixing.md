@@ -104,6 +104,17 @@ Fixed references help identify selected components but do not generally identify
 all free factors. Compare starts, residual structure and external scientific
 information before interpreting factors.
 
+## Ridge-regularised MCR-ALS
+Use `ita_ridge_mcr` or the common selector `ITA_MODEL_RIDGE_MCR` when correlated or weakly determined factors need quadratic shrinkage. The objective combines the data misfit with two independent penalties.
+$$
+\lVert X-AS\rVert_F^2 + \lambda_A\lVert A\rVert_F^2 + \lambda_S\lVert S_{\mathrm{free}}\rVert_F^2
+$$
+The final term excludes the fixed prefix. Each update solves the corresponding penalised least-squares subproblem by adding diagonal rows of magnitude $\sqrt{\lambda}$ to its design and zeros to its target. The update retains any non-negativity or closure constraint specified for the corresponding factor. Positive ridge weights can make the augmented subproblems full rank even when the raw design is rank deficient. [Tauler](https://doi.org/10.1016/0169-7439(95)00047-X) · [Hoerl and Kennard](https://doi.org/10.1080/00401706.1970.10488634)
+
+`ita_ridge_mcr_options_default` supplies an embedded `mcr` option structure and sets `lambda_a=lambda_s=1e-3`. Use zero for each penalty to recover classical MCR. With a positive penalty, the report and history contain the penalised objective. The inner report contains its own subproblem objective and applicable penalty. The residual matrix contains the signed data error $X-AS$ even when penalties are active. The iteration tolerances apply to the corresponding penalised objectives.
+
+Choose weights on the scale of the data and factors, and compare reconstruction error separately from the penalised objective. When a free component's scale can move between the factors, penalising only one side can drive that factor towards zero while the other grows. Two-sided penalties control that trade-off but do not identify rotations or distinguish correlated physical species by themselves. Inspect repeated starts, reference constraints and residual structure. See [ridge MCR in the spectral tutorial](spectral-tutorial.md#fit-a-mixture).
+
 ## References and provenance
 
 The implementation is original C derived from least-squares and feasible
@@ -120,3 +131,5 @@ solvers in the validation suite.
   spectral mixture analysis method for material quantification in hyperspectral
   imagery, *IEEE Transactions on Geoscience and Remote Sensing* 39, 529–545,
   doi:10.1109/36.911111. The numerical API here has no image assumptions.
+
+* Hoerl, A. E. and Kennard, R. W. (1970). Ridge regression. Biased estimation for nonorthogonal problems. *Technometrics* **12**, 55–67. [DOI 10.1080/00401706.1970.10488634](https://doi.org/10.1080/00401706.1970.10488634)
