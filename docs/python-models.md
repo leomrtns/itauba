@@ -56,3 +56,15 @@ Each row is one time step. The supplied model gives the initial distribution, dy
 For time-varying blocks, set the corresponding `transition_stride`, `observation_stride`, `process_stride` or `measurement_stride` to the number of doubles between blocks. The default zero reuses one block. There are `T-1` transitions and `T` observations for `T` rows. Supply `observed` as a zero/one mask to mark which measurements to use.
 
 The filter returns predicted and filtered means `[T,d]`, covariances `[T,d,d]`, innovations, observed counts and log likelihood. Keep the filter dictionary for smoothing and sampling. Smoothing conditions on the whole series and returns marginal means and covariances. Sampling returns entire correlated trajectories with shape `[draw,T,d]`. The typed entry point is `kalman_filter`. [State-space equations and shape table](kalman.md)
+
+## Filter ordered observations with heavy-tailed measurement errors
+```python
+robust = itauba.run_model(
+    "student_t_filter", [[1.], [15.], [1.3]], model=model,
+    options={"particles": 4096, "degrees_of_freedom": 4, "seed": 2},
+)
+```
+
+The Student-t filter uses the same model blocks and observation mask as the Gaussian filter. Here `measurement_covariance` supplies the Student-t scale matrix. The `resample_fraction` option sets the effective sample size threshold as a fraction of the particle count. Its default is .5. The typed `student_t_filter` function takes the same inputs.
+
+Predicted and filtered moment arrays have the same shapes as the Gaussian filter. The output also contains `particles`, `observed_count` and the estimated `log_likelihood`. The `effective_sample_size`, `log_likelihood_increment` and `resampled` arrays have one column and one row per step. [Student-t likelihood and diagnostics](kalman.md)

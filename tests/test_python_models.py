@@ -63,6 +63,28 @@ class KalmanModelControls(unittest.TestCase):
         fitted = it.kalman_filter([[1], [0], [0]], model)
         self.assertAlmostEqual(fitted["filtered_mean"][2, 0], 2 / 7, places=13)
 
+    def test_student_t_filter_mask_and_log_density(self):
+        model = dict(self.model(), initial_covariance=[[0]])
+        fitted = it.run_model("student_t_filter", [[10], [math.nan], [0]], model=model,
+                              observed=[[1], [0], [1]], options={"particles": 256, "degrees_of_freedom": 4})
+        # Every particle remains at the fixed zero state. Evaluate the univariate t density directly.
+        log_density_at_zero = math.lgamma(2.5) - math.lgamma(2) - .5 * math.log(4 * math.pi)
+        self.assertAlmostEqual(fitted["log_likelihood_increment"][0, 0],
+                               log_density_at_zero - 2.5 * math.log1p(100 / 4), places=12)
+        self.assertEqual(fitted["log_likelihood_increment"][1, 0], 0)
+        self.assertAlmostEqual(fitted["log_likelihood_increment"][2, 0], log_density_at_zero, places=12)
+        self.assertEqual(fitted["shape"], (3, 1, 1))
+        self.assertEqual(fitted["particles"], 256)
+        self.assertEqual(fitted["observed_count"], (1, 0, 1))
+        self.assertEqual(fitted["filtered_mean"].tolist(), [[0], [0], [0]])
+        self.assertEqual(fitted["resampled"].tolist(), [[0], [0], [0]])
+        for row in fitted["effective_sample_size"].tolist():
+            self.assertAlmostEqual(row[0], 256)
+        with self.assertRaises(ValueError):
+            it.student_t_filter([[1], [0], [0]], model, observed=[[1], [0]])
+        with self.assertRaises(TypeError):
+            it.student_t_filter([[1], [0], [0]], model, options={"particle": 2})
+
 
 @unittest.skipUnless(it.WITH_BAYES, "Bayesian modules deliberately excluded")
 class BaselinePosterior(unittest.TestCase):

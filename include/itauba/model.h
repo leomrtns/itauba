@@ -10,6 +10,7 @@
 #include "bayes.h"
 #include "calibration.h"
 #include "kalman.h"
+#include "poisson.h"
 #include "signal.h"
 #include "unmix.h"
 #ifdef __cplusplus
@@ -50,7 +51,11 @@ typedef enum {
   ITA_MODEL_KALMAN,
   ITA_MODEL_BAYES,
   ITA_MODEL_BAYES_SMOOTH,
-  ITA_MODEL_BAYES_EXTENDED
+  ITA_MODEL_BAYES_EXTENDED,
+  ITA_MODEL_HUBER_MCR,
+  ITA_MODEL_SMOOTH_MCR,
+  ITA_MODEL_POISSON_NMF,
+  ITA_MODEL_STUDENT_T_FILTER
 } ita_model_method;
 
 typedef enum {
@@ -64,7 +69,8 @@ typedef enum {
   ITA_MODEL_RESULT_KALMAN,
   ITA_MODEL_RESULT_BAYES,
   ITA_MODEL_RESULT_BAYES_SMOOTH,
-  ITA_MODEL_RESULT_BAYES_EXTENDED
+  ITA_MODEL_RESULT_BAYES_EXTENDED,
+  ITA_MODEL_RESULT_STUDENT_T_FILTER
 } ita_model_result_kind;
 
 typedef struct {
@@ -151,6 +157,14 @@ typedef struct {
   } options; /**< Only the fields used by the selected method are read. See docs/models.md for shapes. */
 } ita_model_request;
 
+/* Set the one member named by the request's method. The selected pointer may be NULL for defaults. */
+typedef union {
+  const ita_huber_mcr_options *huber_mcr;
+  const ita_smooth_mcr_options *smooth_mcr;
+  const ita_poisson_options *poisson_nmf;
+  const ita_student_t_filter_options *student_t_filter;
+} ita_model_parameters;
+
 typedef struct {
   ita_model_method method;
   ita_model_result_kind kind;
@@ -166,6 +180,7 @@ typedef struct {
     ita_bayes_result *bayes;
     ita_bayes_smooth_result *bayes_smooth;
     ita_bayes_extended_result *bayes_extended;
+    ita_student_t_filter_result *student_t_filter;
   } value;                             /**< Owned payload. Read the member corresponding to kind. */
   ita_report report;                   /**< PCA, extraction, polish, unmixing or PLS1 aggregate report. */
   ita_report *row_reports;             /**< Owned row reports for baseline and LOWESS, NULL otherwise. */
@@ -193,6 +208,14 @@ ita_model_request ita_model_request_default (ita_model_method method);
    Release each non-NULL result with ita_model_result_free. A Curupixa status handler installed on this thread receives the final
    status, including success. Check the returned status for the result of the call. */
 ita_status ita_model_run (const ita_model_request *request, ita_model_result **out);
+
+/*! \brief Run a model with optional method-specific parameters.
+   The request supplies the observations and shape. Pass NULL for the defaults from ita_model_run, or set one member of parameters
+   for Huber MCR, smooth MCR, Poisson NMF or Student-t filtering. Other methods take their options directly in the request.
+   For Student-t filtering use request.options.kalman for the state model and observation mask. The parameters are borrowed.
+   Status and ownership of out follow ita_model_run. */
+ita_status ita_model_run_with_parameters (const ita_model_request *request, const ita_model_parameters *parameters,
+                                          ita_model_result **out);
 
 /*! \brief Release a common model result and all its owned arrays and diagnostics.
    result may be NULL. All nested pointers are borrowed from this result and become invalid on destruction. */

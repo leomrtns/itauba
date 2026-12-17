@@ -130,11 +130,70 @@ kalman_block (PyObject *model, const char *name, size_t blocks, size_t entries, 
   return success;
 }
 
-/* Filter copied observations, retaining native moments for smoothing and paths. */
+/* Both filters expose the same predicted and filtered state moment shapes. */
 static PyObject *
-py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
+filter_moments (PyObject *module, size_t steps, size_t variables, size_t states, double log_likelihood,
+                const double *predicted_mean, const double *predicted_covariance, const double *filtered_mean,
+                const double *filtered_covariance)
+{
+  PyObject *result = PyDict_New ();
+  if (!result) return NULL;
+  if (!itapy_dict_set (result, "shape", Py_BuildValue ("(nnn)", (Py_ssize_t)steps, (Py_ssize_t)variables,
+                                                       (Py_ssize_t)states)) ||
+      !itapy_dict_set (result, "log_likelihood", PyFloat_FromDouble (log_likelihood)) ||
+      !model_matrix (module, result, "predicted_mean", predicted_mean, steps, states) ||
+      !model_tensor (module, result, "predicted_covariance", predicted_covariance, 3,
+                     (size_t[]){steps, states, states}) ||
+      !model_matrix (module, result, "filtered_mean", filtered_mean, steps, states) ||
+      !model_tensor (module, result, "filtered_covariance", filtered_covariance, 3, (size_t[]){steps, states, states}))
+    Py_CLEAR (result);
+  return result;
+}
+
+/* Preserve exact counts for each time step. */
+static PyObject *
+filter_counts (const size_t *observed_count, size_t steps)
+{
+  PyObject *counts = PyTuple_New ((Py_ssize_t)steps);
+  if (!counts) return NULL;
+  for (size_t i = 0; i < steps; ++i) {
+    PyObject *count = PyLong_FromSize_t (observed_count[i]);
+    if (!count) { Py_DECREF (counts); return NULL; }
+    PyTuple_SET_ITEM (counts, (Py_ssize_t)i, count);
+  }
+  return counts;
+}
+
+/* Run a Student-t filter on the same validated model blocks as the Gaussian filter. */
+static PyObject *
+student_t_output (PyObject *module, const itapy_input *y, const unsigned char *observed, const ita_kalman_model *model,
+                  const ita_student_t_filter_options *options)
+{
+  ita_student_t_filter_result *filter = NULL;
+  ita_status status;
+  Py_BEGIN_ALLOW_THREADS status = ita_student_t_filter (y->data, y->rows, y->cols, observed, model, options, &filter);
+  Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) return NULL;
+  size_t steps = filter->steps;
+  PyObject *result = filter_moments (module, steps, filter->variables, filter->states, filter->log_likelihood,
+                                     filter->predicted_mean, filter->predicted_covariance, filter->filtered_mean,
+                                     filter->filtered_covariance);
+  if (result && (!itapy_dict_set (result, "particles", PyLong_FromSize_t (filter->particles)) ||
+                 !itapy_dict_set (result, "observed_count", filter_counts (filter->observed_count, steps)) ||
+                 !model_matrix (module, result, "effective_sample_size", filter->effective_sample_size, steps, 1) ||
+                 !model_matrix (module, result, "log_likelihood_increment", filter->log_likelihood_increment,
+                                steps, 1) ||
+                 !itapy_dict_set (result, "resampled", itapy_mask_array (module, filter->resampled, steps, 1))))
+    Py_CLEAR (result);
+  ita_student_t_filter_result_free (filter);
+  return result;
+}
+
+/* Parse observations, model blocks and missing measurements for either filter. */
+static PyObject *
+kalman_call (PyObject *module, PyObject *args, PyObject *kwargs, int student_t)
 {
   static char *keywords[] = {"y", "model", "observed", NULL};
+  static char *student_keywords[] = {"y", "model", "observed", "options", NULL};
   static const char *const names[] = {"states",
                                       "transition",
                                       "observation",
@@ -153,9 +212,22 @@ py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
   unsigned char *mask = NULL;
   ita_kalman_result *filter = NULL;
   ita_kalman_model specification = {0};
-  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|O:kalman_filter", keywords, &y_object, &model, &mask_object) ||
-      !model_keys (model, names))
+  ita_student_t_filter_options student = ita_student_t_filter_default ();
+  if (student_t) {
+    PyObject *options = Py_None;
+    if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|OO:student_t_filter", student_keywords,
+                                      &y_object, &model, &mask_object, &options) ||
+        !itapy_check_keys (options, "particles degrees_of_freedom resample_fraction seed") ||
+        !itapy_size (options, "particles", &student.particles) ||
+        !itapy_double (options, "degrees_of_freedom", &student.degrees_of_freedom) ||
+        !itapy_double (options, "resample_fraction", &student.resample_fraction) ||
+        !seed_value (model_option (options, "seed"), &student.seed))
+      return NULL;
+  } else if (!PyArg_ParseTupleAndKeywords (args, kwargs, "OO|O:kalman_filter", keywords,
+                                           &y_object, &model, &mask_object)) {
     return NULL;
+  }
+  if (!model_keys (model, names)) return NULL;
   if (!itapy_input_get (y_object, &y, "y")) goto done;
   size_t steps = y.rows, variables = y.cols;
   PyObject *mean = model_option (model, "initial_mean");
@@ -187,54 +259,30 @@ py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
       !kalman_block (model, "measurement_covariance", steps, variables * variables, specification.measurement_stride,
                      &measurement) ||
       !kalman_block (model, "initial_covariance", 1, states * states, 0, &initial_covariance) ||
-      !model_array (mask_object, y.count, &mask_values, "observed"))
+      !model_array (mask_object, y.count, &mask_values, "observed") || !itapy_mask (&mask_values, &mask, "observed"))
     goto done;
-  if (mask_values.data) {
-    mask = malloc (y.count);
-    if (!mask) { PyErr_NoMemory (); goto done; }
-    for (size_t i = 0; i < y.count; ++i) {
-      double value = mask_values.data[i];
-      if (value != 0 && value != 1) {
-        PyErr_SetString (PyExc_ValueError, "observed entries must be zero or one");
-        goto done;
-      }
-      mask[i] = (unsigned char)value;
-    }
-  }
   specification.transition = transition.data;
   specification.observation = observation.data;
   specification.process_covariance = process.data;
   specification.measurement_covariance = measurement.data;
   specification.initial_mean = initial_mean.data;
   specification.initial_covariance = initial_covariance.data;
+  if (student_t) {
+    result = student_t_output (module, &y, mask, &specification, &student);
+    goto done;
+  }
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status = ita_kalman_filter (y.data, steps, variables, mask, &specification, &filter);
   Py_END_ALLOW_THREADS if (!itapy_status (module, status, NULL, NULL)) goto done;
-  result = PyDict_New ();
-  if (!result ||
-      !itapy_dict_set (result, "shape",
-                  Py_BuildValue ("(nnn)", (Py_ssize_t)steps, (Py_ssize_t)variables, (Py_ssize_t)states)) ||
-      !itapy_dict_set (result, "log_likelihood", PyFloat_FromDouble (filter->log_likelihood)) ||
-      !model_matrix (module, result, "predicted_mean", filter->predicted_mean, steps, states) ||
-      !model_tensor (module, result, "predicted_covariance", filter->predicted_covariance, 3,
-                     (size_t[]){steps, states, states}) ||
-      !model_matrix (module, result, "filtered_mean", filter->filtered_mean, steps, states) ||
-      !model_tensor (module, result, "filtered_covariance", filter->filtered_covariance, 3,
-                     (size_t[]){steps, states, states}) ||
-      !model_matrix (module, result, "innovation", filter->innovation, steps, variables) ||
+  result = filter_moments (module, steps, variables, states, filter->log_likelihood, filter->predicted_mean,
+                           filter->predicted_covariance, filter->filtered_mean, filter->filtered_covariance);
+  if (!result || !model_matrix (module, result, "innovation", filter->innovation, steps, variables) ||
       !model_tensor (module, result, "innovation_covariance", filter->innovation_covariance, 3,
-                     (size_t[]){steps, variables, variables})) {
+                     (size_t[]){steps, variables, variables}) ||
+      !itapy_dict_set (result, "observed_count", filter_counts (filter->observed_count, steps))) {
     Py_CLEAR (result);
     goto done;
   }
-  PyObject *counts = PyTuple_New ((Py_ssize_t)steps);
-  if (!counts) { Py_CLEAR (result); goto done; }
-  for (size_t i = 0; i < steps; ++i) {
-    PyObject *count = PyLong_FromSize_t (filter->observed_count[i]);
-    if (!count) { Py_DECREF (counts); Py_CLEAR (result); goto done; }
-    PyTuple_SET_ITEM (counts, (Py_ssize_t)i, count);
-  }
-  if (!itapy_dict_set (result, "observed_count", counts)) { Py_CLEAR (result); goto done; }
   PyObject *capsule = PyCapsule_New (filter, "itauba.kalman_filter", kalman_capsule_free);
   if (!capsule) { Py_CLEAR (result); goto done; }
   filter = NULL; /* The capsule owns the result even if dictionary insertion fails. */
@@ -251,6 +299,20 @@ done:
   itapy_input_clear (&initial_covariance);
   free (mask);
   return result;
+}
+
+/* Expose the Gaussian filter with its existing argument order. */
+static PyObject *
+py_kalman_filter (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return kalman_call (module, args, kwargs, 0);
+}
+
+/* Expose heavy-tailed measurements and particle options. */
+static PyObject *
+py_student_t_filter (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return kalman_call (module, args, kwargs, 1);
 }
 
 /* RTS returns independent marginal moments while retaining no filter view. */
@@ -653,6 +715,13 @@ PyMethodDef itapy_model_methods[] = {
      "observed_count and Gaussian log_likelihood. Covariances retain rank three.\n"
      "Keep the result dictionary for smooth/sample; do not modify its _native key.\n"
      "P0/Q may be semidefinite; R must be positive definite. Parameters are known."},
+    {"student_t_filter", (PyCFunction)(void (*) (void))py_student_t_filter, METH_VARARGS | METH_KEYWORDS,
+     "student_t_filter(y, model, observed=None, options=None)\n--\n\n"
+     "Estimate state moments with a particle filter and multivariate Student-t measurements.\n"
+     "Use the Kalman model blocks and 0/1 mask. measurement_covariance supplies the Student-t scale.\n"
+     "Options: particles (2048), degrees_of_freedom (4), resample_fraction (.5), seed (1).\n"
+     "Returns predicted and filtered moments, observed counts, particle count, log likelihood,\n"
+     "and column arrays effective_sample_size, log_likelihood_increment and resampled."},
     {"kalman_smooth", py_kalman_smooth, METH_O,
      "kalman_smooth(filter)\n--\n\n"
      "Return independent RTS mean[step,state] and covariance[step,state,state].\n"

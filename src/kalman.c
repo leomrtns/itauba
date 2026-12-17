@@ -1,9 +1,8 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins
  * SPDX-License-Identifier: MIT
-   Linear Gaussian filtering, smoothing and posterior path sampling. */
+   State-space filtering, Gaussian smoothing and posterior path sampling. */
 /*! \file kalman.c
-   \brief Linear Gaussian filtering, RTS and FFBS, including singular deterministic state
-   directions. */
+   \brief Gaussian and Student-t filtering, RTS and FFBS. */
 #include "itauba/kalman.h"
 #include "internal.h"
 
@@ -30,6 +29,25 @@ static const double *
 block_at (const double *array, size_t stride, size_t step)
 {
   return array + stride * step;
+}
+
+/* Check shared input shapes, block strides and observed measurements before allocating. */
+static int
+model_inputs_valid (const double *y, size_t n, size_t p, const unsigned char *observed, const ita_kalman_model *model)
+{
+  if (!model || !y || !dimensions (n, p, model->states)) return 0;
+  size_t d = model->states, dd = d * d, pp = p * p;
+  if (!ita_valid (model->initial_mean, 1, d) || !ita_valid (model->initial_covariance, d, d) || !model->observation ||
+      !model->measurement_covariance || !blocks_fit (n, model->observation_stride, p * d) ||
+      !blocks_fit (n, model->measurement_stride, pp) ||
+      (n > 1 && (!model->transition || !model->process_covariance ||
+                 !blocks_fit (n - 1, model->transition_stride, dd) || !blocks_fit (n - 1, model->process_stride, dd))))
+    return 0;
+  for (size_t h = 0; h < n * p; ++h) {
+    if (observed && observed[h] > 1) return 0;
+    if ((!observed || observed[h]) && !isfinite (y[h])) return 0;
+  }
+  return 1;
 }
 
 /* Remove antisymmetric round-off from covariance updates without changing their intended model. */
@@ -250,18 +268,8 @@ ita_kalman_filter (const double *y, size_t n, size_t p, const unsigned char *obs
 {
   if (!out) return ITA_INVALID;
   *out = NULL;
-  if (!model || !y || !dimensions (n, p, model->states)) return ITA_INVALID;
+  if (!model_inputs_valid (y, n, p, observed, model)) return ITA_INVALID;
   size_t d = model->states, dd = d * d, pp = p * p;
-  if (!ita_valid (model->initial_mean, 1, d) || !ita_valid (model->initial_covariance, d, d) || !model->observation ||
-      !model->measurement_covariance || !blocks_fit (n, model->observation_stride, p * d) ||
-      !blocks_fit (n, model->measurement_stride, pp) ||
-      (n > 1 && (!model->transition || !model->process_covariance ||
-                 !blocks_fit (n - 1, model->transition_stride, dd) || !blocks_fit (n - 1, model->process_stride, dd))))
-    return ITA_INVALID;
-  for (size_t h = 0; h < n * p; ++h) {
-    if (observed && observed[h] > 1) return ITA_INVALID;
-    if ((!observed || observed[h]) && !isfinite (y[h])) return ITA_INVALID;
-  }
   ita_status status = ITA_ALLOC;
   ita_kalman_result *r = NULL;
   double *work = NULL, *temp = NULL, *gain = NULL, *innovation = NULL, *cov = NULL, *noise = NULL, *lower = NULL,
@@ -480,6 +488,338 @@ covariance_root (const double *covariance, size_t d, double *root, double *lambd
   for (size_t i = 0; i < d; ++i)
     for (size_t j = 0; j < d; ++j) root[i * d + j] = vectors[i * d + j] * sqrt (lambda[j]);
   return ITA_OK;
+}
+
+ita_student_t_filter_options
+ita_student_t_filter_default (void)
+{
+  return (ita_student_t_filter_options){2048, 4, .5, 1};
+}
+
+void
+ita_student_t_filter_result_free (ita_student_t_filter_result *r)
+{
+  if (!r) return;
+  free (r->predicted_mean);
+  free (r->predicted_covariance);
+  free (r->filtered_mean);
+  free (r->filtered_covariance);
+  free (r->effective_sample_size);
+  free (r->log_likelihood_increment);
+  free (r->observed_count);
+  free (r->resampled);
+  free (r);
+}
+
+/* Allocate all returned moments and per-step diagnostics. */
+static ita_status
+student_result_new (size_t n, size_t p, size_t d, size_t particles, ita_student_t_filter_result **out)
+{
+  ita_student_t_filter_result *r = calloc (1, sizeof (*r));
+  if (!r) return ITA_ALLOC;
+  r->steps = n;
+  r->variables = p;
+  r->states = d;
+  r->particles = particles;
+  r->predicted_mean = malloc (n * d * sizeof (double));
+  r->predicted_covariance = malloc (n * d * d * sizeof (double));
+  r->filtered_mean = malloc (n * d * sizeof (double));
+  r->filtered_covariance = malloc (n * d * d * sizeof (double));
+  r->effective_sample_size = malloc (n * sizeof (double));
+  r->log_likelihood_increment = calloc (n, sizeof (double));
+  r->observed_count = malloc (n * sizeof (size_t));
+  r->resampled = calloc (n, sizeof (unsigned char));
+  if (!r->predicted_mean || !r->predicted_covariance || !r->filtered_mean || !r->filtered_covariance ||
+      !r->effective_sample_size || !r->log_likelihood_increment || !r->observed_count || !r->resampled) {
+    ita_student_t_filter_result_free (r);
+    return ITA_ALLOC;
+  }
+  *out = r;
+  return ITA_OK;
+}
+
+/* Stable log(1 + exp(x)) for a large or small positive ratio represented by its logarithm. */
+static long double
+log_one_plus_exp (long double x)
+{
+  return x > 0 ? x + log1pl (expl (-x)) : log1pl (expl (x));
+}
+
+/* The Student-t normaliser uses Gamma(x+k/2)/(Gamma(x)*x^(k/2)), x=nu/2.
+   Reduce the integer part by recurrence. At large x the half-step Stirling
+   expansion avoids subtracting two nearly equal log-gamma values. */
+static long double
+student_log_constant (double nu, size_t k, double logdet)
+{
+  long double x = .5L * nu, log_x = logl (nu) - logl (2.L);
+  long double value = -.5L * (logdet + k * logl (2 * acosl (-1.L)));
+  long double step = k % 2 ? .5L : 0;
+  if (step) {
+    if (x < 32) {
+      value += logl (tgammal (x + .5L) / tgammal (x + 1)) + .5L * log_x;
+    } else {
+      long double inverse = 1 / x, square = inverse * inverse;
+      value += inverse * (-.125L + square * (1 / 192.L - square / 640.L));
+    }
+  }
+  for (size_t j = 0; j < k / 2; ++j)
+    if (j + step > 0) value += log_one_plus_exp (logl (j + step) - log_x);
+  return value;
+}
+
+/* Whiten y and H once. Each particle then needs only a matrix-vector residual. */
+static ita_status
+whiten_observations (const double *y, const double *h, size_t d, const size_t *ids, size_t k, const double *lower,
+                     long double *whitened)
+{
+  size_t width = d + 1;
+  for (size_t i = 0; i < k; ++i) {
+    for (size_t j = 0; j < width; ++j) {
+      long double value = j == d ? y[ids[i]] : h[ids[i] * d + j];
+      for (size_t b = 0; b < i; ++b) value -= (long double)lower[i * k + b] * whitened[b * width + j];
+      whitened[i * width + j] = value / lower[i * k + i];
+      if (!isfinite (whitened[i * width + j])) return ITA_NUMERIC;
+    }
+  }
+  return ITA_OK;
+}
+
+/* Accumulate a scaled sum of squared whitened residuals to evaluate the Student-t tail on a log scale. */
+static long double
+student_log_kernel (const double *state, size_t d, const long double *whitened, size_t k, double nu,
+                    long double log_nu)
+{
+  long double scale = 0, square_sum = 0;
+  for (size_t i = 0; i < k; ++i) {
+    const long double *row = whitened + i * (d + 1);
+    long double residual = row[d];
+    for (size_t j = 0; j < d; ++j) residual -= row[j] * state[j];
+    if (!isfinite (residual)) return NAN;
+    long double magnitude = fabsl (residual);
+    if (magnitude > scale) {
+      long double ratio = scale / magnitude;
+      square_sum = 1 + square_sum * ratio * ratio;
+      scale = magnitude;
+    } else if (scale) {
+      long double ratio = magnitude / scale;
+      square_sum += ratio * ratio;
+    }
+  }
+  if (!scale) return 0;
+  long double log_ratio = 2 * logl (scale) + logl (square_sum) - log_nu;
+  return -(.5L * nu + .5L * k) * log_one_plus_exp (log_ratio);
+}
+
+/* Population moments of the weighted empirical state distribution. Centring at a particle
+   preserves exactly constant coordinates even if summation rounds the total weight. */
+static ita_status
+particle_moments (const double *x, const long double *weights, size_t n, size_t d, double *mean, double *cov)
+{
+  long double mass = 0;
+  for (size_t i = 0; i < n; ++i) mass += weights[i];
+  for (size_t j = 0; j < d; ++j) {
+    long double shift = 0;
+    for (size_t i = 0; i < n; ++i)
+      if (weights[i] > 0) shift += weights[i] * ((long double)x[i * d + j] - x[j]);
+    mean[j] = (double)(x[j] + shift / mass);
+    if (!isfinite (mean[j])) return ITA_NUMERIC;
+  }
+  for (size_t j = 0; j < d; ++j)
+    for (size_t k = 0; k <= j; ++k) {
+      long double value = 0;
+      for (size_t i = 0; i < n; ++i)
+        if (weights[i] > 0) {
+          long double a = (long double)x[i * d + j] - mean[j], b = (long double)x[i * d + k] - mean[k];
+          value += weights[i] * a * b;
+        }
+      cov[k * d + j] = cov[j * d + k] = (double)(value / mass);
+      if (!isfinite (cov[j * d + k])) return ITA_NUMERIC;
+    }
+  return ITA_OK;
+}
+
+/* Normalise likelihood-weighted particles with log-sum-exp, retaining their previous weights
+   in the likelihood estimator until resampling resets them. */
+static ita_status
+student_weight (const double *x, size_t particles, size_t d, const long double *whitened, size_t count, double nu,
+                double logdet, long double *weights, long double *kernels, double *increment)
+{
+  const long double log_nu = logl (nu);
+  long double maximum = -INFINITY;
+  for (size_t i = 0; i < particles; ++i) {
+    if (weights[i] > 0) {
+      kernels[i] = student_log_kernel (x + i * d, d, whitened, count, nu, log_nu);
+      if (isnan (kernels[i])) return ITA_NUMERIC;
+      maximum = fmaxl (maximum, kernels[i]);
+    } else kernels[i] = -INFINITY;
+  }
+  if (!isfinite (maximum)) return ITA_NUMERIC;
+  long double sum = 0;
+  for (size_t i = 0; i < particles; ++i) {
+    weights[i] *= expl (kernels[i] - maximum);
+    sum += weights[i];
+  }
+  for (size_t i = 0; i < particles; ++i) weights[i] /= sum;
+  *increment = (double)(student_log_constant (nu, count, logdet) + maximum + logl (sum));
+  return isfinite (*increment) ? ITA_OK : ITA_NUMERIC;
+}
+
+/* Select the next set of parents on one equally spaced grid through the weight CDF. */
+static void
+systematic_parents (const long double *weights, size_t n, ita_rng *rng, size_t *parents)
+{
+  long double mass = 0;
+  for (size_t i = 0; i < n; ++i) mass += weights[i];
+  const long double offset = ita_rng_uniform (rng);
+  size_t parent = 0;
+  long double cumulative = weights[0];
+  for (size_t i = 0; i < n; ++i) {
+    long double point = ((offset + i) / n) * mass;
+    if (point >= mass) point = nextafterl (mass, 0);
+    while (parent + 1 < n && cumulative <= point) cumulative += weights[++parent];
+    parents[i] = parent;
+  }
+}
+
+/* Bootstrap propagation with PSD Gaussian noise and Student-t observation weighting. */
+ita_status
+ita_student_t_filter (const double *y, size_t n, size_t p, const unsigned char *observed,
+                      const ita_kalman_model *model, const ita_student_t_filter_options *options,
+                      ita_student_t_filter_result **out)
+{
+  if (!out) return ITA_INVALID;
+  *out = NULL;
+  ita_student_t_filter_options defaults = ita_student_t_filter_default ();
+  const ita_student_t_filter_options *o = options ? options : &defaults;
+  size_t particles = o->particles;
+  double nu = o->degrees_of_freedom;
+  if (!particles || !isfinite (nu) || !(nu > 0) ||
+      !(o->resample_fraction >= 0 && o->resample_fraction <= 1) ||
+      !model_inputs_valid (y, n, p, observed, model))
+    return ITA_INVALID;
+  size_t d = model->states, dd = d * d, pp = p * p;
+  if (!ita_product (particles, d, sizeof (double)) || !ita_product (p, d + 1, sizeof (long double)) ||
+      !ita_product (particles, 2, sizeof (long double)) || !ita_product (particles, 1, sizeof (size_t)))
+    return ITA_OVERFLOW;
+
+  double *cloud = malloc (particles * d * sizeof (double)), *next = malloc (particles * d * sizeof (double));
+  double *root = malloc (dd * sizeof (double)), *vectors = malloc (dd * sizeof (double));
+  double *lambda = malloc (d * sizeof (double)), *normal = malloc (d * sizeof (double));
+  double *lower = malloc (pp * sizeof (double)), *subscale = malloc (pp * sizeof (double));
+  size_t *ids = malloc (p * sizeof (size_t)), *parents = malloc (particles * sizeof (size_t));
+  long double *weights = malloc (particles * 2 * sizeof (long double));
+  long double *whitened = malloc (p * (d + 1) * sizeof (long double));
+  ita_student_t_filter_result *r = NULL;
+  ita_status status = ITA_ALLOC;
+  if (!cloud || !next || !root || !vectors || !lambda || !normal || !lower || !subscale || !ids || !parents ||
+      !weights || !whitened)
+    goto done;
+  status = student_result_new (n, p, d, particles, &r);
+  if (status != ITA_OK) goto done;
+
+  ita_rng rng;
+  ita_rng_seed (&rng, o->seed);
+  for (size_t i = 0; i < particles; ++i) weights[i] = 1.L / particles;
+  double logdet = 0;
+  int full_factor = 0;
+  long double log_likelihood = 0;
+  for (size_t t = 0; t < n; ++t) {
+    const double *f = t ? block_at (model->transition, model->transition_stride, t - 1) : NULL;
+    const double *h = block_at (model->observation, model->observation_stride, t);
+    const double *scale = block_at (model->measurement_covariance, model->measurement_stride, t);
+    if ((!t || model->observation_stride) && !ita_valid (h, p, d)) { status = ITA_INVALID; goto done; }
+    if (t && (t == 1 || model->transition_stride) && !ita_valid (f, d, d)) { status = ITA_INVALID; goto done; }
+    if (t <= 1 || model->process_stride) {
+      const double *q = t ? block_at (model->process_covariance, model->process_stride, t - 1)
+                          : model->initial_covariance;
+      status = covariance_root (q, d, root, lambda, vectors);
+      if (status != ITA_OK) goto done;
+    }
+    size_t count = 0;
+    for (size_t j = 0; j < p; ++j) if (!observed || observed[t * p + j]) ids[count++] = j;
+    r->observed_count[t] = count;
+    if (!t || model->measurement_stride || (count == p && !full_factor)) {
+      status = spd_factor (scale, p, lower, &logdet);
+      if (status != ITA_OK) goto done;
+      full_factor = 1;
+    }
+    if (count && count < p) {
+      for (size_t i = 0; i < count; ++i)
+        for (size_t j = 0; j < count; ++j) subscale[i * count + j] = scale[ids[i] * p + ids[j]];
+      status = spd_factor (subscale, count, lower, &logdet);
+      if (status != ITA_OK) goto done;
+      full_factor = 0;
+    }
+
+    int resample = t && r->resampled[t - 1];
+    if (resample) systematic_parents (weights, particles, &rng, parents);
+    for (size_t i = 0; i < particles; ++i) {
+      const double *parent = cloud + (resample ? parents[i] : i) * d;
+      for (size_t j = 0; j < d; ++j) normal[j] = lambda[j] > 0 ? ita_rng_normal (&rng) : 0;
+      for (size_t j = 0; j < d; ++j) {
+        long double value = t ? 0 : model->initial_mean[j];
+        for (size_t k = 0; k < d; ++k) {
+          if (t) value += (long double)f[j * d + k] * parent[k];
+          value += (long double)root[j * d + k] * normal[k];
+        }
+        next[i * d + j] = (double)value;
+      }
+      if (resample) weights[i] = 1.L / particles;
+    }
+    double *swap = cloud;
+    cloud = next;
+    next = swap;
+    if (!ita_valid (cloud, particles, d)) { status = ITA_NUMERIC; goto done; }
+
+    double *mp = r->predicted_mean + t * d, *cp = r->predicted_covariance + t * dd;
+    double *mf = r->filtered_mean + t * d, *cf = r->filtered_covariance + t * dd;
+    status = particle_moments (cloud, weights, particles, d, mp, cp);
+    if (status != ITA_OK) goto done;
+    if (count) {
+      status = whiten_observations (y + t * p, h, d, ids, count, lower, whitened);
+      if (status != ITA_OK) goto done;
+      status = student_weight (cloud, particles, d, whitened, count, nu, logdet, weights,
+                               weights + particles, r->log_likelihood_increment + t);
+      if (status != ITA_OK) goto done;
+      log_likelihood += r->log_likelihood_increment[t];
+      status = particle_moments (cloud, weights, particles, d, mf, cf);
+      if (status != ITA_OK) goto done;
+    } else {
+      memcpy (mf, mp, d * sizeof (double));
+      memcpy (cf, cp, dd * sizeof (double));
+    }
+
+    long double mass = 0, square_sum = 0;
+    int equal = 1;
+    for (size_t i = 0; i < particles; ++i) {
+      mass += weights[i];
+      square_sum += weights[i] * weights[i];
+      equal &= weights[i] == weights[0];
+    }
+    double ess = equal ? (double)particles : (double)fminl (particles, fmaxl (1, mass * mass / square_sum));
+    r->effective_sample_size[t] = ess;
+    r->resampled[t] = t + 1 < n && ess < o->resample_fraction * (double)particles;
+  }
+  r->log_likelihood = (double)log_likelihood;
+  if (!isfinite (r->log_likelihood)) { status = ITA_NUMERIC; goto done; }
+  *out = r;
+  r = NULL;
+  status = ITA_OK;
+done:
+  ita_student_t_filter_result_free (r);
+  free (cloud);
+  free (next);
+  free (root);
+  free (vectors);
+  free (lambda);
+  free (normal);
+  free (lower);
+  free (subscale);
+  free (ids);
+  free (parents);
+  free (weights);
+  free (whitened);
+  return status;
 }
 
 ita_status

@@ -6,7 +6,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIMARY = ("model", "core", "signal", "analysis", "unmix", "calibration", "kalman", "bayes", "uncertainty")
+PRIMARY = ("model", "core", "signal", "analysis", "unmix", "poisson", "calibration", "kalman", "bayes", "uncertainty")
 PROTOTYPE = re.compile(r"(?m)^(?:ita_\w+|void|size_t|double|const (?:char|ita_\w+) \*)\s*(ita_\w+)\s*\(([^;]+)\);")
 
 

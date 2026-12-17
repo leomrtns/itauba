@@ -1,4 +1,4 @@
-# Fixed-reference fitting and MCR
+# Fixed-reference fitting and factorisation
 The mixture model uses $n$ observations, $p$ variables and $k$ components. It writes the data as contributions $A$ multiplied by spectra $S$, plus signed residuals $R$.
 $$
 X=AS+R,\qquad \mathrm{RSS}=\sum_{ij}R_{ij}^2.
@@ -31,6 +31,43 @@ $$
 The defaults `lambda_a=lambda_s=1e-3` are starting values for unit-scale data. Two zero weights recover classical MCR. Positive weights can restore rank in the augmented subproblems. Reports, history and tolerance tests use the penalised objective of the corresponding solve. The residual matrix still gives $X-AS$.
 
 When a free component's scale can move between factors, penalising only one side can shrink it while the other grows. Two-sided penalties limit that trade-off. Judge reconstruction with the data residuals and inspect repeated starts. [Worked spectral example](spectral-tutorial.md#fit-a-mixture)
+
+## Huber MCR-ALS
+Use `huber_mcr` when a few unmasked measurements may have large errors. The fit replaces squared residuals with a Huber loss while retaining the fixed spectra and any sign or closure constraints. If channel $j$ has weight $w_j$ and $\mathcal O$ is the set of included cells, its objective is
+$$
+J=\sum_{(i,j)\in\mathcal O} w_j\,\rho_\delta(X_{ij}-(AS)_{ij}),\qquad
+\rho_\delta(r)=
+\begin{cases}
+r^2 & |r|\leq \delta,\\
+2\delta |r|-\delta^2 & |r|>\delta.
+\end{cases}
+$$
+The default threshold $\delta=1$ is in the units of the signal. Choose it relative to the residuals you expect in uncontaminated channels. Each outer cycle computes a cell weight proportional to $\min(1,\delta/|r|)$ and holds it through one contribution update and one spectral update. The reported objective and history use the weighted Huber loss. [Huber (1964)](https://doi.org/10.1214/aoms/1177703732)
+
+Use optional `weights` for one non-negative weight per channel and `observed` for an observation-by-channel mask. Cells with zero channel weight or a zero mask entry are excluded. They can contain non-finite values. Their output residuals are NaN. Included cells need enough information to identify the active regression. If a row is entirely excluded, its contributions are zero or uniform under closure. An entirely excluded channel keeps the initial free spectral ordinates. In C, initialise `ita_huber_mcr_options` with `ita_huber_mcr_options_default()`. The embedded `mcr` field supplies the usual initialisation, constraints and controls.
+
+## Smooth MCR-ALS
+Use `smooth_mcr` if the free spectra should vary smoothly across channels. The fit estimates those spectra subject to a second-difference penalty, while two ridge terms regularise factor scales.
+$$
+J=\lVert X-AS\rVert_F^2
+ +\gamma\lVert S_{\mathrm{free}}D_2^\mathsf T\rVert_F^2
+ +\lambda_A\lVert A\rVert_F^2
+ +\lambda_S\lVert S_{\mathrm{free}}\rVert_F^2.
+$$
+$D_2$ acts on channel indices. For strongly uneven physical spacing, consider resampling to a uniform grid before the fit. The default `smoothness` is 1 and the two ridge penalties default to $10^{-3}$. Use positive ridge penalties when smoothness is positive and spectra are free. The two ridge terms control scale even for affine spectra, whose second differences are zero. The fixed prefix is excluded from the spectral penalties. The objective history includes all penalties. The signed residual still gives $X-AS$. [Whittaker (1922)](https://doi.org/10.1017/S0013091500077853)
+
+In C, initialise `ita_smooth_mcr_options` with `ita_smooth_mcr_options_default()`. Inspect fitted peak shapes while selecting smoothness. Excessive smoothing can erase narrow bands.
+
+## Poisson non-negative factorisation
+Use `poisson_nmf` for count data when the conditional variance grows with the mean. Estimate non-negative contributions and spectra with optional known background $B\geq0$. With $\mu=AS+B$, the objective is the generalised Kullback–Leibler divergence, which is half the Poisson deviance.
+$$
+D(X\|\mu)=\sum_{i,j}\left[\mu_{ij}-X_{ij}+X_{ij}\log\!\left(\frac{X_{ij}}{\mu_{ij}}\right)\right].
+$$
+For a zero observation the term is $\mu_{ij}$. The solver alternates multiplicative updates for the contributions and free spectra. It accepts fractional non-negative input values for the divergence calculation. The count likelihood interpretation applies to integer counts. Report and history values use $D$, and the residual is $X-\mu$. [Lee and Seung (2001)](https://proceedings.neurips.cc/paper/2000/hash/f9d1152547c0bde01830b7e8bd60024c-Abstract.html) · [Shepp and Vardi (1982)](https://doi.org/10.1109/TMI.1982.4307558)
+
+Supply the raw counts and put any independently known background into the model. A zero background stride shares one spectrum across observations. A nonzero stride gives the distance in elements between successive rows and must be at least the channel count. Fix known spectra by assigning a prefix with `fixed_count` and `fixed`. Zero entries in supplied free starting spectra stay zero during multiplicative updating. Use positive entries where the fit should be able to assign signal. In C, use `ita_poisson_options_default()` to initialise `ita_poisson_options`.
+
+Compare these choices on known simulated signals in [fitting noisy measurements](noisy-measurements.md).
 
 ## References and provenance
 See [validation](validation.md) for numerical comparisons and [provenance](provenance.md) for source and licence details.

@@ -31,9 +31,21 @@ typedef struct {
 } ita_mcr_options;
 typedef struct {
   ita_mcr_options mcr; /**< MCR options with tolerances applied to the penalised objective. */
-  double lambda_a; /**< Finite nonnegative weight on the squared Frobenius norm of all contributions. */
-  double lambda_s; /**< Finite nonnegative weight on the squared Frobenius norm of the free spectra. */
+  double lambda_a;     /**< Finite nonnegative weight on the squared Frobenius norm of all contributions. */
+  double lambda_s;     /**< Finite nonnegative weight on the squared Frobenius norm of the free spectra. */
 } ita_ridge_mcr_options;
+typedef struct {
+  ita_mcr_options mcr;           /**< MCR constraints, initialisation and controls. */
+  double delta;                  /**< Positive finite Huber threshold in signal units. */
+  const double *weights;         /**< Optional p finite nonnegative channel weights. */
+  const unsigned char *observed; /**< Optional n*p inclusion mask. Nonzero includes a cell. */
+} ita_huber_mcr_options;
+typedef struct {
+  ita_mcr_options mcr; /**< MCR controls. The coupled spectral solve counts inner sweeps. */
+  double smoothness;   /**< Nonnegative second-difference penalty on free spectra. */
+  double lambda_a;     /**< Nonnegative ridge weight on contributions. */
+  double lambda_s;     /**< Nonnegative ridge weight on free spectra. */
+} ita_smooth_mcr_options;
 
 /*! \brief Fit contributions against an exact fixed reference matrix.
    x is n*p, s is k*p with full row rank and 1<=k<=p. method chooses UCLS, NNLS or true FCLS; control may be NULL. out owns A n*k, copied S,
@@ -73,6 +85,29 @@ ita_ridge_mcr_options ita_ridge_mcr_options_default (void);
    squared-norm penalties. Two zero weights recover ita_mcr. */
 ita_status ita_ridge_mcr (const double *x, size_t n, size_t p, size_t k, const ita_ridge_mcr_options *options,
                           ita_unmix_result **out);
+
+/*! \brief Construct Huber MCR options.
+   Returns standard MCR controls, delta=1 and no channel weights or mask. */
+ita_huber_mcr_options ita_huber_mcr_options_default (void);
+
+/*! \brief Fit contributions and spectra with weighted Huber loss.
+   x is n*p and 1<=k<=p with at most n free spectra. Included cells must be finite and may be signed. options may be NULL. A zero weight or
+   mask byte excludes a cell and gives NaN in its out residual. An omitted row has zero or uniform simplex contributions. An omitted channel
+   keeps its initial spectrum ordinates. Partially observed subproblems require numerical rank. The report and history give the weighted
+   Huber loss. Release retained results with ita_unmix_result_free. */
+ita_status ita_huber_mcr (const double *x, size_t n, size_t p, size_t k, const ita_huber_mcr_options *options,
+                          ita_unmix_result **out);
+
+/*! \brief Construct smooth spectral MCR options.
+   Returns standard MCR controls, smoothness=1 and lambda_a=lambda_s=1e-3. */
+ita_smooth_mcr_options ita_smooth_mcr_options_default (void);
+
+/*! \brief Fit a spectral mixture with a second-difference penalty on free spectra.
+   x is n*p and may be signed. Require 1<=k<=p with at most n free spectra. options may be NULL. Channel coordinates are equally spaced
+   indices. With positive smoothness and free spectra, both ridge weights must be positive to bound the factors' scales. out, reports and
+   history follow ita_ridge_mcr. On their shared input domain, zero smoothness recovers ridge MCR. Release with ita_unmix_result_free. */
+ita_status ita_smooth_mcr (const double *x, size_t n, size_t p, size_t k, const ita_smooth_mcr_options *options,
+                           ita_unmix_result **out);
 
 #ifdef __cplusplus
 }

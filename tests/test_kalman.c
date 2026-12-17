@@ -161,6 +161,104 @@ invalid_models (void)
   ita_kalman_smooth_result_free (NULL);
 }
 
+static void
+student_t_masked_likelihood (void)
+{
+  const double f[] = {2, -.5}, h[] = {1, 2, 3, 1, 1, 1, 2, 1, -1}, q[] = {0, 0};
+  const double r[] = {4, 1, 1, 1, 3, 0, 1, 0, 2, 8, 2, 2, 2, 6, 0, 2, 0, 4, 4, 1, 1, 1, 3, 0, 1, 0, 2};
+  const double y[] = {4, NAN, 5, NAN, NAN, NAN, -4, -2, 2}, m0 = 2, p0 = 0;
+  const unsigned char mask[] = {1, 0, 1, 0, 0, 0, 1, 1, 1};
+  ita_kalman_model model = {1, f, h, q, r, &m0, &p0, 1, 3, 1, 9};
+  ita_student_t_filter_options options = ita_student_t_filter_default ();
+  options.particles = 32;
+  options.resample_fraction = 1;
+  ita_student_t_filter_result *result = NULL;
+  assert (ita_student_t_filter (y, 3, 3, mask, &model, &options, &result) == ITA_OK);
+  assert (result->steps == 3 && result->variables == 3 && result->states == 1 && result->particles == 32);
+  const double means[] = {2, 4, -2};
+  const size_t counts[] = {2, 0, 3};
+  for (size_t t = 0; t < 3; ++t) {
+    close_value (result->predicted_mean[t], means[t], 0);
+    close_value (result->filtered_mean[t], means[t], 0);
+    close_value (result->predicted_covariance[t], 0, 0);
+    close_value (result->filtered_covariance[t], 0, 0);
+    close_value (result->effective_sample_size[t], 32, 0);
+    assert (result->observed_count[t] == counts[t] && !result->resampled[t]);
+  }
+  /* Channels 0 and 2 give scale determinant 7 and squared Mahalanobis residual 16/7.
+     In the final row the residual is zero and the full scale determinant is 19. */
+  double pi = acos (-1.0);
+  double first = -log (2 * pi) - .5 * log (7) - 3 * log (11. / 7);
+  double last = log (15 / (64 * pi * sqrt (19)));
+  close_value (result->log_likelihood_increment[0], first, 1e-13);
+  close_value (result->log_likelihood_increment[1], 0, 0);
+  close_value (result->log_likelihood_increment[2], last, 1e-13);
+  close_value (result->log_likelihood, first + last, 1e-13);
+  ita_student_t_filter_result_free (result);
+
+  options.degrees_of_freedom = 1e16;
+  assert (ita_student_t_filter (y, 3, 3, mask, &model, &options, &result) == ITA_OK);
+  double gaussian = -2.5 * log (2 * pi) - .5 * (log (7) + log (19) + 16. / 7);
+  close_value (result->log_likelihood, gaussian, 1e-13);
+  ita_student_t_filter_result_free (result);
+  assert (ita_student_t_filter (y, 3, 3, NULL, &model, &options, &result) == ITA_INVALID && !result);
+  options.degrees_of_freedom = NAN;
+  assert (ita_student_t_filter (y, 3, 3, mask, &model, &options, &result) == ITA_INVALID && !result);
+  options.degrees_of_freedom = 4;
+  options.particles = SIZE_MAX;
+  assert (ita_student_t_filter (y, 3, 3, mask, &model, &options, &result) == ITA_OVERFLOW && !result);
+}
+
+static void
+student_t_posterior (void)
+{
+  const double f[] = {1, 0, 0, 1}, h[] = {1, 0}, q[] = {0, 0, 0, 0}, r = .25;
+  const double m0[] = {0, 2}, p0[] = {1, 0, 0, 0}, y[] = {.75, NAN, 12};
+  const unsigned char mask[] = {1, 0, 1};
+  ita_kalman_model model = {2, f, h, q, &r, m0, p0, 0, 0, 0, 0};
+  ita_student_t_filter_options options = {32768, 4, 0, 813};
+  ita_student_t_filter_result *result = NULL, *repeat = NULL;
+  assert (ita_student_t_filter (y, 3, 1, mask, &model, &options, &result) == ITA_OK);
+  /* Independent quadrature of N(0,1) times each t_4 likelihood with scale .25. */
+  close_value (result->filtered_mean[0], .5575165686, .015);
+  close_value (result->filtered_covariance[0], .2679939624, .015);
+  close_value (result->log_likelihood_increment[0], -1.2926923715, .025);
+  close_value (result->filtered_mean[4], .6712752683, .015);
+  close_value (result->filtered_covariance[8], .2575668063, .015);
+  close_value (result->log_likelihood, -13.7562919273, .025);
+  close_value (result->effective_sample_size[0], result->effective_sample_size[1], 0);
+  for (size_t t = 0; t < 3; ++t) {
+    close_value (result->filtered_mean[t * 2 + 1], 2, 0);
+    for (size_t j = 1; j < 4; ++j) close_value (result->filtered_covariance[t * 4 + j], 0, 0);
+    assert (result->effective_sample_size[t] >= 1 && result->effective_sample_size[t] < options.particles);
+    assert (!result->resampled[t]);
+  }
+
+  ita_kalman_result *gaussian = NULL;
+  assert (ita_kalman_filter (y, 3, 1, mask, &model, &gaussian) == ITA_OK);
+  assert (gaussian->filtered_mean[4] > 5 && result->filtered_mean[4] < 1);
+  ita_kalman_result_free (gaussian);
+  ita_student_t_filter_result_free (result);
+
+  /* The missing step propagates rank-one process noise, after resampling at step zero. */
+  const double varying_q[] = {.09, 0, 0, 0, 0, 0, 0, 0};
+  model.process_covariance = varying_q;
+  model.process_stride = 4;
+  options.resample_fraction = 1;
+  assert (ita_student_t_filter (y, 3, 1, mask, &model, &options, &result) == ITA_OK);
+  assert (result->resampled[0] && !result->resampled[1] && !result->resampled[2]);
+  close_value (result->effective_sample_size[1], (double)options.particles, 0);
+  close_value (result->predicted_covariance[4], result->filtered_covariance[0] + .09, .015);
+  close_value (result->predicted_covariance[7], 0, 0);
+  close_value (result->log_likelihood_increment[1], 0, 0);
+  assert (ita_student_t_filter (y, 3, 1, mask, &model, &options, &repeat) == ITA_OK);
+  assert (!memcmp (result->filtered_mean, repeat->filtered_mean, 6 * sizeof (double)));
+  assert (!memcmp (result->filtered_covariance, repeat->filtered_covariance, 12 * sizeof (double)));
+  assert (!memcmp (result->log_likelihood_increment, repeat->log_likelihood_increment, 3 * sizeof (double)));
+  ita_student_t_filter_result_free (result);
+  ita_student_t_filter_result_free (repeat);
+}
+
 int
 main (void)
 {
@@ -168,6 +266,8 @@ main (void)
   missing_and_time_varying ();
   degenerate_states ();
   invalid_models ();
+  student_t_masked_likelihood ();
+  student_t_posterior ();
   puts ("kalman: analytic filter/smoother, correlated FFBS draws, time-varying/missing and PSD cases passed");
   return 0;
 }

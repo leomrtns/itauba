@@ -160,6 +160,49 @@ class AnalysisTests(unittest.TestCase):
         self.assertMatrixClose(result["history"], [[10]])
         self.assertAlmostEqual(result["report"]["objective"], 10)
 
+    def test_huber_mcr_weights_and_mask(self):
+        x = [[2, 2, 25, math.nan, 1000]]
+        options = {"fixed": [[1, 1, 1, 1, 1]], "delta": 1,
+                   "weights": [1, 2, 1, 1, 0], "observed": [[1, 1, 1, 0, 1]]}
+        fitted = itauba.run_model("huber_mcr", x, components=1, options=options)
+        # The two inliers have combined weight 3. The outlier's score is capped at 1.
+        self.assertAlmostEqual(fitted["a"][0, 0], 2 + 1/3, places=5)
+        self.assertTrue(math.isnan(fitted["residual"][0, 3]))
+        self.assertTrue(math.isnan(fitted["residual"][0, 4]))
+        with self.assertRaises(ValueError):
+            itauba.huber_mcr(x, 1, options=dict(options, observed=[[1], [1], [1], [0], [1]]))
+        with self.assertRaises(ValueError):
+            itauba.huber_mcr(x, 1, options=dict(options, observed=[[1, 1, 1, 2, 1]]))
+
+    def test_smooth_mcr_free_spectrum(self):
+        spectrum = [1, 4, 1, 4, 1]
+        fitted = itauba.run_model("smooth_mcr", [spectrum, spectrum], components=1,
+                                 options={"closure": True, "initial_s": [spectrum], "smoothness": 5,
+                                          "lambda_a": .01, "lambda_s": .01})
+        self.assertMatrixClose(fitted["a"], [[1], [1]])
+        signal = fitted["s"].tolist()[0]
+        roughness = sum((a - 2*b + c)**2 for a, b, c in zip(signal, signal[1:], signal[2:]))
+        rss = sum(value**2 for row in fitted["residual"].tolist() for value in row)
+        self.assertLess(roughness, 1)
+        self.assertAlmostEqual(fitted["report"]["objective"], rss + 5*roughness + .01*(2 + sum(v**2 for v in signal)))
+
+    def test_poisson_nmf_background_and_fixed_spectrum(self):
+        options = {"fixed": [[1, 2]], "background": [[2, 1], [7, 2]]}
+        fitted = itauba.run_model("poisson_nmf", [[4, 5], [11, 10]], components=1, options=options)
+        self.assertMatrixClose(fitted["a"], [[2], [4]], places=5)
+        self.assertMatrixClose(fitted["s"], [[1, 2]])
+        self.assertMatrixClose(fitted["residual"], [[0, 0], [0, 0]], places=5)
+        self.assertLess(fitted["report"]["objective"], 1e-11)
+        shared = itauba.poisson_nmf([[4, 5], [6, 9]], 1, options=dict(options, background=[2, 1]))
+        self.assertMatrixClose(shared["a"], [[2], [4]], places=5)
+        with self.assertRaises(ValueError):
+            itauba.poisson_nmf([[4, 5], [11, 10]], 1, options=dict(options, background=[[1], [2]]))
+        with self.assertRaises(itauba.ConvergenceError) as limited:
+            itauba.poisson_nmf([[4, 5], [11, 10]], 1,
+                              options=dict(options, control={"max_iter": 1, "abs_tol": 0, "rel_tol": 0}))
+        self.assertEqual(limited.exception.report["reason"], itauba.StopReason.LIMIT)
+        self.assertMatrixClose(limited.exception.result["s"], [[1, 2]])
+
     def test_pls1_labelled_fit_and_prediction(self):
         # Equal predictor variances and zero cross-covariance give an exact
         # one-component fit for this response, including the intercept.
@@ -180,7 +223,8 @@ class AnalysisTests(unittest.TestCase):
     def test_common_catalogue_and_existing_dispatch(self):
         methods = itauba.model_methods()
         self.assertEqual(len(methods), len(set(methods)))
-        self.assertTrue({"arpls", "airpls", "ridge_mcr", "pls1", "kalman"}.issubset(methods))
+        self.assertTrue({"arpls", "airpls", "ridge_mcr", "pls1", "kalman", "huber_mcr", "smooth_mcr",
+                         "poisson_nmf", "student_t_filter"}.issubset(methods))
         self.assertEqual("bayes" in methods, bool(itauba.WITH_BAYES))
         self.assertMatrixClose(itauba.run_model("ucls", [[3, 5]], references=[[1, 0], [0, 1]])["a"], [[3, 5]])
         self.assertEqual(itauba.run_model("atgp", [[2, 0], [0, 1]], components=1)["indices"], [0])

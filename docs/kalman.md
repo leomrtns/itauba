@@ -1,4 +1,4 @@
-# Gaussian state-space signals
+# Gaussian and Student-t state-space signals
 Use the Kalman API when rows are ordered observations and the state evolves according to a specified linear Gaussian model. A row contains the simultaneous measurements. The state can have a different dimension and can take signed values. Filtering conditions on observations up to each row, smoothing conditions on all rows, and trajectory sampling preserves correlations between times.
 
 ## C example and command-line program
@@ -105,6 +105,19 @@ $$
 F=\begin{bmatrix}1&\delta\\0&1\end{bmatrix},\qquad
 Q=q\begin{bmatrix}\delta^3/3&\delta^2/2\\\delta^2/2&\delta\end{bmatrix}.
 $$
+
+## Student-t particle filtering
+Use `student_t_filter` for ordered measurements with occasional large observation errors. The state has the same initial Gaussian distribution and Gaussian dynamics as in the Kalman model. The likelihood uses a multivariate Student-t distribution with degrees of freedom $\nu$ and scale matrix $R_t$. When $\nu>2$, its covariance is $\nu R_t/(\nu-2)$. Supply $R_t$ in the `measurement_covariance` field. The likelihood selects the observed rows of $H_t$ and the corresponding principal submatrix of $R_t$.
+
+For a particle state $z$ and residual $e=y_t-H_tz$ on the $m$ observed coordinates, the state-dependent part of the log likelihood is
+$$
+-\frac{\nu+m}{2}\log\!\left(1+\frac{e^\mathsf T R_t^{-1}e}{\nu}\right).
+$$
+Large residuals change this log likelihood less than under a Gaussian model with the same scale. A shared scale acts on the observed coordinates together.
+
+The bootstrap filter propagates particles with the supplied state dynamics and updates their weights with the likelihood. It estimates weighted predicted and filtered moments and the marginal log likelihood. An entirely missing row contributes zero to the marginal log likelihood. With normalised weights $w_l$, the effective sample size is $1/\sum_l w_l^2$. If it falls below `resample_fraction` times the particle count, the filter uses systematic resampling before the next row. Check the per-row effective sample sizes and the sensitivity of results to particle count and seed. Release the C result with `ita_student_t_filter_result_free`. [Gordon et al. (1993)](https://doi.org/10.1049/ip-f-2.1993.0015) · [Kitagawa (1996)](https://doi.org/10.1080/10618600.1996.10474692)
+
+Initialise the C options with `ita_student_t_filter_default()`. It uses 2,048 particles, $\nu=4$, a resampling fraction of 0.5 and seed 1. The [noisy measurements tutorial](noisy-measurements.md) compares filtered means from the two likelihoods on the same simulated trajectory.
 
 ## Validation and references
 The C tests check scalar and multivariate cases, seeded path reproducibility, singular state directions, missing measurements and validation failures. The independent Python checks condition the full multivariate Gaussian trajectory in one batch. [Numerical validation](validation-extensions.md)

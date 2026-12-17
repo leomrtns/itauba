@@ -3,6 +3,7 @@
 - [Use Python](python.md)
 - [Choose a model](models.md)
 - [Spectral tutorial](spectral-tutorial.md)
+- [Fitting noisy measurements](noisy-measurements.md)
 
 - Reference
   - [C arrays and errors](api.md)

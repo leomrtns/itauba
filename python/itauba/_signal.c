@@ -254,17 +254,13 @@ py_despike (PyObject *module, PyObject *args, PyObject *kwargs)
     ita_free (mask);
     goto fail;
   }
-  double *values = malloc (x.count * sizeof *values);
-  if (!values) { ita_matrix_free (out); ita_free (mask); PyErr_NoMemory (); goto fail; }
-  for (size_t i = 0; i < x.count; ++i) values[i] = mask[i];
   PyObject *result = PyDict_New ();
   if (!result) {
     ita_matrix_free (out);
   } else if (!itapy_dict_set (result, "values", itapy_matrix (module, out)) ||
-             !itapy_dict_set (result, "mask", itapy_array (module, values, x.rows, x.cols))) {
+             !itapy_dict_set (result, "mask", itapy_mask_array (module, mask, x.rows, x.cols))) {
     Py_CLEAR (result);
   }
-  free (values);
   ita_free (mask);
   itapy_input_clear (&x);
   itapy_input_clear (&axis);

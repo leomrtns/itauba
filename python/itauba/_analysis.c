@@ -37,6 +37,17 @@ option_value (PyObject *options, const char *key)
   return value ? value : Py_None;
 }
 
+/* Hold a dictionary value while conversion can run Python code. */
+static int
+option_input (PyObject *options, const char *key, itapy_input *input)
+{
+  PyObject *value = option_value (options, key);
+  Py_INCREF (value);
+  int valid = itapy_optional_input (value, input, key);
+  Py_DECREF (value);
+  return valid;
+}
+
 /* Seed conversion retains the entire uint64 domain rather than size_t bits. */
 static int
 seed_option (PyObject *options, uint64_t *seed)
@@ -515,6 +526,19 @@ unmix_dict (PyObject *module, const ita_unmix_result *result)
   return out;
 }
 
+/* Copy retained factors into Python before attaching any solver exception. */
+static PyObject *
+unmix_output (PyObject *module, ita_status status, ita_unmix_result *result)
+{
+  PyObject *out = result ? unmix_dict (module, result) : NULL;
+  ita_unmix_result_free (result);
+  if (!PyErr_Occurred ()) {
+    PyObject *report = out ? PyDict_GetItemString (out, "report") : NULL;
+    if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
+  }
+  return out;
+}
+
 /* Fit exact references; FCLS enforces closure inside optimisation. */
 static PyObject *
 py_fit (PyObject *module, PyObject *args, PyObject *kwargs)
@@ -537,45 +561,68 @@ py_fit (PyObject *module, PyObject *args, PyObject *kwargs)
   ita_status status;
   Py_BEGIN_ALLOW_THREADS status =
       ita_fit (input.data, input.rows, input.cols, signals.data, signals.rows, (ita_fit_method)index, &config, &result);
-  Py_END_ALLOW_THREADS if (result) out = unmix_dict (module, result);
-  if (PyErr_Occurred ()) goto done;
-  PyObject *report = result ? itapy_report (&result->report) : NULL;
-  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
-  Py_XDECREF (report);
+  Py_END_ALLOW_THREADS out = unmix_output (module, status, result);
 done:
-  ita_unmix_result_free (result);
   itapy_input_clear (&input);
   itapy_input_clear (&signals);
   return out;
 }
 
-/* Parse the shared MCR controls and pass ridge penalties only for the regularised model. */
+/* The MCR variants share borrowed input shapes and the same retained factors. */
 static PyObject *
-mcr_call (PyObject *module, PyObject *args, PyObject *kwargs, int ridge)
+mcr_call (PyObject *module, PyObject *args, PyObject *kwargs, ita_model_method method)
 {
   static char *keys[] = {"x", "components", "options", NULL};
-  static const char *const config_keys[] = {"nonnegative", "closure", "fixed", "initial_s", "seed", "control",
-                                            "inner", NULL};
-  static const char *const ridge_keys[] = {"nonnegative", "closure", "fixed", "initial_s", "seed", "control", "inner",
-                                           "lambda_a", "lambda_s", NULL};
+#define MCR_KEYS "nonnegative", "closure", "fixed", "initial_s", "seed", "control", "inner"
+  static const char *const common_keys[] = {MCR_KEYS, NULL};
+  static const char *const ridge_keys[] = {MCR_KEYS, "lambda_a", "lambda_s", NULL};
+  static const char *const huber_keys[] = {MCR_KEYS, "delta", "weights", "observed", NULL};
+  static const char *const smooth_keys[] = {MCR_KEYS, "smoothness", "lambda_a", "lambda_s", NULL};
+#undef MCR_KEYS
+  ita_mcr_options ordinary = {0};
+  ita_ridge_mcr_options ridge = {0};
+  ita_huber_mcr_options huber = {0};
+  ita_smooth_mcr_options smooth = {0};
+  ita_mcr_options *config;
+  const char *signature;
+  const char *const *option_keys;
+  switch (method) {
+    case ITA_MODEL_RIDGE_MCR:
+      ridge = ita_ridge_mcr_options_default ();
+      config = &ridge.mcr;
+      signature = "On|O:ridge_mcr";
+      option_keys = ridge_keys;
+      break;
+    case ITA_MODEL_HUBER_MCR:
+      huber = ita_huber_mcr_options_default ();
+      config = &huber.mcr;
+      signature = "On|O:huber_mcr";
+      option_keys = huber_keys;
+      break;
+    case ITA_MODEL_SMOOTH_MCR:
+      smooth = ita_smooth_mcr_options_default ();
+      config = &smooth.mcr;
+      signature = "On|O:smooth_mcr";
+      option_keys = smooth_keys;
+      break;
+    default:
+      ordinary = ita_mcr_options_default ();
+      config = &ordinary;
+      signature = "On|O:mcr";
+      option_keys = common_keys;
+      break;
+  }
   PyObject *x, *options = Py_None, *out = NULL;
   Py_ssize_t components;
-  itapy_input input = {0}, fixed = {0}, initial = {0};
-  ita_ridge_mcr_options regularised = {0};
-  if (ridge) regularised = ita_ridge_mcr_options_default ();
-  else regularised.mcr = ita_mcr_options_default ();
-  ita_mcr_options *config = &regularised.mcr;
-  ita_unmix_result *result = NULL;
-  const char *signature = ridge ? "On|O:ridge_mcr" : "On|O:mcr";
+  itapy_input input = {0}, fixed = {0}, initial = {0}, weights = {0}, observed = {0};
+  unsigned char *mask = NULL;
   if (!PyArg_ParseTupleAndKeywords (args, kwargs, signature, keys, &x, &components, &options) ||
-      !itapy_input_get (x, &input, "x") || !options_keys (options, ridge ? ridge_keys : config_keys) ||
-      !itapy_bool (options, "nonnegative", &config->nonnegative) || !itapy_bool (options, "closure", &config->closure) ||
+      !itapy_input_get (x, &input, "x") || !options_keys (options, option_keys) ||
+      !itapy_bool (options, "nonnegative", &config->nonnegative) ||
+      !itapy_bool (options, "closure", &config->closure) ||
       !seed_option (options, &config->seed) || !itapy_control (option_value (options, "control"), &config->control) ||
       !itapy_control (option_value (options, "inner"), &config->inner) ||
-      (ridge && (!itapy_double (options, "lambda_a", &regularised.lambda_a) ||
-                 !itapy_double (options, "lambda_s", &regularised.lambda_s))) ||
-      !itapy_optional_input (option_value (options, "fixed"), &fixed, "fixed") ||
-      !itapy_optional_input (option_value (options, "initial_s"), &initial, "initial_s"))
+      !option_input (options, "fixed", &fixed) || !option_input (options, "initial_s", &initial))
     goto done;
   if (components <= 0 || (fixed.data && (fixed.cols != input.cols || fixed.rows > (size_t)components)) ||
       (initial.data && (initial.cols != input.cols || initial.rows != (size_t)components))) {
@@ -583,36 +630,122 @@ mcr_call (PyObject *module, PyObject *args, PyObject *kwargs, int ridge)
     goto done;
   }
   config->fixed = fixed.data;
-  config->fixed_count = fixed.data ? fixed.rows : 0;
+  config->fixed_count = fixed.rows;
   config->initial_s = initial.data;
+  if (method == ITA_MODEL_RIDGE_MCR &&
+      (!itapy_double (options, "lambda_a", &ridge.lambda_a) || !itapy_double (options, "lambda_s", &ridge.lambda_s)))
+    goto done;
+  if (method == ITA_MODEL_SMOOTH_MCR &&
+      (!itapy_double (options, "smoothness", &smooth.smoothness) ||
+       !itapy_double (options, "lambda_a", &smooth.lambda_a) ||
+       !itapy_double (options, "lambda_s", &smooth.lambda_s)))
+    goto done;
+  if (method == ITA_MODEL_HUBER_MCR) {
+    if (!itapy_double (options, "delta", &huber.delta) || !option_input (options, "weights", &weights) ||
+        !option_input (options, "observed", &observed))
+      goto done;
+    if (weights.data && (weights.count != input.cols || (weights.rows != 1 && weights.cols != 1))) {
+      PyErr_SetString (PyExc_ValueError, "weights must contain one value per channel");
+      goto done;
+    }
+    if (observed.data && (observed.rows != input.rows || observed.cols != input.cols)) {
+      PyErr_SetString (PyExc_ValueError, "observed must match the shape of x");
+      goto done;
+    }
+    if (!itapy_mask (&observed, &mask, "observed")) goto done;
+    huber.weights = weights.data;
+    huber.observed = mask;
+  }
+  size_t n = input.rows, p = input.cols, k = (size_t)components;
+  ita_unmix_result *result = NULL;
   ita_status status;
-  Py_BEGIN_ALLOW_THREADS status =
-      ridge ? ita_ridge_mcr (input.data, input.rows, input.cols, (size_t)components, &regularised, &result)
-            : ita_mcr (input.data, input.rows, input.cols, (size_t)components, config, &result);
-  Py_END_ALLOW_THREADS if (result) out = unmix_dict (module, result);
-  if (PyErr_Occurred ()) goto done;
-  PyObject *report = out ? PyDict_GetItemString (out, "report") : NULL;
-  if (!itapy_status (module, status, out, report)) Py_CLEAR (out);
+  Py_BEGIN_ALLOW_THREADS
+  switch (method) {
+    case ITA_MODEL_RIDGE_MCR: status = ita_ridge_mcr (input.data, n, p, k, &ridge, &result); break;
+    case ITA_MODEL_HUBER_MCR: status = ita_huber_mcr (input.data, n, p, k, &huber, &result); break;
+    case ITA_MODEL_SMOOTH_MCR: status = ita_smooth_mcr (input.data, n, p, k, &smooth, &result); break;
+    default: status = ita_mcr (input.data, n, p, k, &ordinary, &result); break;
+  }
+  Py_END_ALLOW_THREADS out = unmix_output (module, status, result);
 done:
-  ita_unmix_result_free (result);
   itapy_input_clear (&input);
   itapy_input_clear (&fixed);
   itapy_input_clear (&initial);
+  itapy_input_clear (&weights);
+  itapy_input_clear (&observed);
+  free (mask);
   return out;
 }
 
-/* Alternate bounded contribution and signal solves with the unpenalised objective. */
+/* Fit factors by ordinary alternating least squares. */
 static PyObject *
 py_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
 {
-  return mcr_call (module, args, kwargs, 0);
+  return mcr_call (module, args, kwargs, ITA_MODEL_MCR);
 }
 
-/* Fit regularised factors under the same constraints and ownership rules as MCR. */
+/* Fit factors with ridge penalties on their squared norms. */
 static PyObject *
 py_ridge_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
 {
-  return mcr_call (module, args, kwargs, 1);
+  return mcr_call (module, args, kwargs, ITA_MODEL_RIDGE_MCR);
+}
+
+/* Fit a masked matrix with weighted Huber loss. */
+static PyObject *
+py_huber_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return mcr_call (module, args, kwargs, ITA_MODEL_HUBER_MCR);
+}
+
+/* Penalise changes in the slope of free spectra across channels. */
+static PyObject *
+py_smooth_mcr (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  return mcr_call (module, args, kwargs, ITA_MODEL_SMOOTH_MCR);
+}
+
+/* Copy count data and a shared or row-specific known background. */
+static PyObject *
+py_poisson_nmf (PyObject *module, PyObject *args, PyObject *kwargs)
+{
+  static char *keys[] = {"x", "components", "options", NULL};
+  static const char *const option_keys[] = {"background", "fixed", "initial_s", "seed", "control", NULL};
+  PyObject *x, *options = Py_None, *out = NULL;
+  Py_ssize_t components;
+  itapy_input input = {0}, fixed = {0}, initial = {0}, background = {0};
+  ita_poisson_options config = ita_poisson_options_default ();
+  if (!PyArg_ParseTupleAndKeywords (args, kwargs, "On|O:poisson_nmf", keys, &x, &components, &options) ||
+      !itapy_input_get (x, &input, "x") || !options_keys (options, option_keys) ||
+      !seed_option (options, &config.seed) || !itapy_control (option_value (options, "control"), &config.control) ||
+      !option_input (options, "fixed", &fixed) || !option_input (options, "initial_s", &initial) ||
+      !option_input (options, "background", &background))
+    goto done;
+  size_t n = input.rows, p = input.cols;
+  if (components <= 0 || (fixed.data && (fixed.cols != p || fixed.rows > (size_t)components)) ||
+      (initial.data && (initial.cols != p || initial.rows != (size_t)components))) {
+    PyErr_SetString (PyExc_ValueError, "components or fixed/initial_s shapes are inconsistent");
+    goto done;
+  }
+  if (background.data && (background.cols != p || (background.rows != 1 && background.rows != n))) {
+    PyErr_SetString (PyExc_ValueError, "background must be one row or have the shape of x");
+    goto done;
+  }
+  config.fixed = fixed.data;
+  config.fixed_count = fixed.rows;
+  config.initial_s = initial.data;
+  config.background = background.data;
+  config.background_stride = background.rows > 1 ? p : 0;
+  ita_unmix_result *result = NULL;
+  ita_status status;
+  Py_BEGIN_ALLOW_THREADS status = ita_poisson_nmf (input.data, n, p, (size_t)components, &config, &result);
+  Py_END_ALLOW_THREADS out = unmix_output (module, status, result);
+done:
+  itapy_input_clear (&input);
+  itapy_input_clear (&fixed);
+  itapy_input_clear (&initial);
+  itapy_input_clear (&background);
+  return out;
 }
 
 /* The reusable PLS1 model owns independent numerical storage through a capsule. */
@@ -937,6 +1070,19 @@ PyMethodDef itapy_analysis_methods[] = {
             "penalties on contributions and free signals. Options take the MCR keys and nonnegative "
             "lambda_a and lambda_s. Report and history use the penalised objective. The residual "
             "retains the signed data error. Zero penalties recover the unpenalised fit."),
+    METHOD ("huber_mcr", py_huber_mcr,
+            "huber_mcr(x, components, options=None)\n--\n\nFit factors with weighted Huber loss. "
+            "Options take the MCR keys, positive delta, nonnegative channel weights and a same-shape "
+            "0/1 observed mask. Excluded residuals are NaN. Returns the standard unmixing dictionary."),
+    METHOD ("smooth_mcr", py_smooth_mcr,
+            "smooth_mcr(x, components, options=None)\n--\n\nFit MCR with an index second-difference "
+            "penalty on free spectra. Options take the MCR keys, smoothness, lambda_a and lambda_s. "
+            "Report and history include the penalties. Residuals are signed data errors."),
+    METHOD ("poisson_nmf", py_poisson_nmf,
+            "poisson_nmf(x, components, options=None)\n--\n\nFit nonnegative factors to count data. "
+            "Options: background (one channel row or the shape of x), fixed (leading known spectra), "
+            "initial_s, seed and control. Report and history use half the Poisson deviance. "
+            "Residuals are x minus the fitted mean including background."),
     METHOD ("pls1", py_pls1,
             "pls1(x, y, components)\n--\n\nFit a mean-centred single-response PLS calibration. "
             "x has shape (n,p) and y has one labelled response per row. Returns a reusable model, "

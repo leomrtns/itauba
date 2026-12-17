@@ -20,10 +20,13 @@ typedef struct {
 int itapy_input_get (PyObject *object, itapy_input *out, const char *name);
 int itapy_optional_input (PyObject *object, itapy_input *out, const char *name);
 void itapy_input_clear (itapy_input *input);
+/* Convert an already shape-checked numerical 0/1 mask. The caller frees *out. */
+int itapy_mask (const itapy_input *input, unsigned char **out, const char *name);
 /* Copy nested numerical data of any rank <=8 into a flat buffer. */
 int itapy_flat_get (PyObject *object, double **out, size_t *count, const char *name);
 /* Array and tensor wrappers copy the input. Matrix wrappers consume matrix, including on failure. */
 PyObject *itapy_array (PyObject *module, const double *data, size_t rows, size_t cols);
+PyObject *itapy_mask_array (PyObject *module, const unsigned char *mask, size_t rows, size_t cols);
 PyObject *itapy_tensor (PyObject *module, const double *data, size_t ndim, const size_t *shape);
 PyObject *itapy_matrix (PyObject *module, ita_matrix *matrix);
 PyObject *itapy_matrix_result (PyObject *module, ita_status status, ita_matrix *matrix);

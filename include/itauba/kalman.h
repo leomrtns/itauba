@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Leonardo de Oliveira Martins
  * SPDX-License-Identifier: MIT */
 /*! \file kalman.h
-   \brief Infer signed Gaussian states over ordered observation rows.
+   \brief Infer signed states over ordered observations with Gaussian or Student-t measurement errors.
 
    Include this header alone for filtering, RTS smoothing and posterior paths; core.h supplies storage/status/RNG types. Rows are time steps
    and columns simultaneous measured variables. The caller specifies transition/observation matrices and noise; no Gibbs or unmixing header
@@ -46,6 +46,42 @@ typedef struct {
   size_t steps, states;
   double *mean, *covariance; /**< Owned steps*states and steps*states*states posterior marginals. */
 } ita_kalman_smooth_result;
+
+typedef struct {
+  size_t particles;          /**< Positive particle count. */
+  double degrees_of_freedom; /**< Positive finite nu of the multivariate measurement distribution. */
+  double resample_fraction;  /**< ESS threshold as a fraction of particles, in [0,1]. Zero disables resampling. */
+  uint64_t seed;             /**< Seed for a local random stream. */
+} ita_student_t_filter_options;
+
+typedef struct {
+  size_t steps, variables, states, particles;
+  double *predicted_mean, *predicted_covariance; /**< steps*states and steps*states*states, before the update. */
+  double *filtered_mean, *filtered_covariance;   /**< Weighted particle moments after the update, same shapes. */
+  double *effective_sample_size;               /**< steps values from posterior weights before resampling. */
+  double *log_likelihood_increment;            /**< steps estimated predictive log densities. Missing rows give zero. */
+  size_t *observed_count;                       /**< steps counts of observed measurements. */
+  unsigned char *resampled;                    /**< steps flags for resampling performed before the next step. */
+  double log_likelihood;                       /**< Sum of estimated log densities. */
+} ita_student_t_filter_result;
+
+/*! \brief Construct Student-t filter defaults.
+   Returns 2048 particles, four degrees of freedom, a resampling fraction of one half and seed one. */
+ita_student_t_filter_options ita_student_t_filter_default (void);
+
+/*! \brief Filter with Gaussian state transitions and multivariate Student-t measurement errors.
+   y is steps*variables. The optional observed mask follows ita_kalman_filter. model uses the same
+   blocks as ita_kalman_filter and interprets measurement_covariance as the positive-definite Student-t scale.
+   The likelihood uses the principal submatrix for observed coordinates. options may be NULL for defaults.
+   out owns the weighted particle moments and diagnostics. Errors leave *out=NULL.
+   Destroy with ita_student_t_filter_result_free. */
+ita_status ita_student_t_filter (const double *y, size_t steps, size_t variables, const unsigned char *observed,
+                                 const ita_kalman_model *model, const ita_student_t_filter_options *options,
+                                 ita_student_t_filter_result **out);
+
+/*! \brief Destroy a Student-t filter result.
+   result may be NULL. Frees all owned arrays and invalidates views into them. */
+void ita_student_t_filter_result_free (ita_student_t_filter_result *result);
 
 /*! \brief Filter ordered multivariate observations with a supplied Gaussian state model.
    y is steps*variables; observed is NULL or an equally sized byte mask (0/1), with missing y ignored. model supplies dimensions, matrices,

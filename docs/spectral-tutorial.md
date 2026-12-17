@@ -36,6 +36,8 @@ Fit `ITA_MODEL_PLS1` on the 32 training rows with two latent components and the 
 
 Figure 1D measures interpolation within the simulated conditions. Use independent acquisitions to assess instrument shifts, matrix effects and predictions outside the training concentration range. [PLS1 calibration and validation](calibration.md)
 
+[Compare fits for isolated errors, smooth spectra and counts](noisy-measurements.md).
+
 ## Reproduce the figure
 Build the shared installation, then run these commands from the repository root. Set `prefix` to your install path if it differs from the one below. The C program writes the data for the figure and the Python script renders it with Matplotlib. [Dynamic library installation](dynamic-library.md)
 

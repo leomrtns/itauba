@@ -15,6 +15,7 @@ Regenerate with `python3 tools/module_map.py --write`.
 | [itauba/extraction.h](../include/itauba/extraction.h) | Header only |
 | [itauba/kalman.h](../include/itauba/kalman.h) | [src/kalman.c](../src/kalman.c) |
 | [itauba/model.h](../include/itauba/model.h) | [src/model.c](../src/model.c) |
+| [itauba/poisson.h](../include/itauba/poisson.h) | [src/poisson.c](../src/poisson.c) |
 | [itauba/signal.h](../include/itauba/signal.h) | [src/signal.c](../src/signal.c), [src/signal_background.c](../src/signal_background.c), [src/signal_baseline.c](../src/signal_baseline.c), [src/signal_smoothing.c](../src/signal_smoothing.c) |
 | [itauba/smoothing.h](../include/itauba/smoothing.h) | Header only |
 | [itauba/uncertainty.h](../include/itauba/uncertainty.h) | [src/uncertainty.c](../src/uncertainty.c), [src/uncertainty_selection.c](../src/uncertainty_selection.c) |

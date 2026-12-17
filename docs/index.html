@@ -41,33 +41,37 @@
         return marked;
       },
       plugins: [function (hook) {
+        const fencedCode = /^ {0,3}(?<fence>\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\k<fence>[ \t]*$|(?![\s\S]))/;
+        const inlineCode = /(?<ticks>\x60+)(?!\x60)[^\n]*?\k<ticks>(?!\x60)/;
+        const escape = /\\[^\n]/;
+        const displayMath = /\$\$([\s\S]+?)\$\$/;
+        const inlineMath = /\$(?![\s$])((?:\\[^\n]|[^\\$\n])+?)\$/;
+        const tokens = [fencedCode, inlineCode, escape, displayMath, inlineMath];
+        const pattern = new RegExp(tokens.map(token => token.source).join('|'), 'gm');
+
         hook.beforeEach(function (markdown) {
           if (!window.katex) return markdown;
-          // Render display equations before Markdown consumes LaTeX escapes.
-          const blocks = /(^```[\s\S]*?^```[^\n]*$)|^[ \t]*(?:\\\[|\$\$)[ \t]*\n([\s\S]*?)\n^[ \t]*(?:\\\]|\$\$)[ \t]*$/gm;
-          return markdown.replace(blocks, function (original, code, equation) {
-            if (code) return original;
-            const rendered = window.katex.renderToString(equation.trim(), {displayMode: true, throwOnError: false});
-            return '\n\n<div class="display-math">' + rendered + '</div>\n\n';
+          // Protect TeX from Markdown escapes and tables while leaving code in place.
+          return markdown.replace(pattern, function (match, fence, code, display, inline) {
+            if (display !== undefined) {
+              return '\n\n<div data-docsify-math="' + encodeURIComponent(display.trim()) + '"></div>\n\n';
+            }
+            if (inline !== undefined) {
+              return '<span data-docsify-math="' + encodeURIComponent(inline) + '"></span>';
+            }
+            return match;
           });
         });
-        hook.doneEach(function () {
-          const article = document.querySelector('.markdown-section');
-          if (article && window.renderMathInElement) {
-            window.renderMathInElement(article, {
-              delimiters: [
-                { left: '$$', right: '$$', display: true },
-                { left: '$', right: '$', display: false }
-              ],
-              throwOnError: false
-            });
-          }
+        hook.afterEach(function (html) {
+          if (!window.katex) return html;
+          return html.replace(/<(span|div) data-docsify-math="([^"]*)"><\/\1>/g, function (match, tag, encoded) {
+            return window.katex.renderToString(decodeURIComponent(encoded), {displayMode: tag === 'div', throwOnError: false});
+          });
         });
       }]
     };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/contrib/auto-render.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/docsify.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/plugins/search.min.js"></script>
 </body>

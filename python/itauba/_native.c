@@ -202,6 +202,27 @@ itapy_input_clear (itapy_input *input)
   memset (input, 0, sizeof *input);
 }
 
+/* Copy a numerical mask into the byte representation used by the C models. */
+int
+itapy_mask (const itapy_input *input, unsigned char **out, const char *name)
+{
+  *out = NULL;
+  if (!input->data) return 1;
+  unsigned char *mask = malloc (input->count);
+  if (!mask) { PyErr_NoMemory (); return 0; }
+  for (size_t i = 0; i < input->count; ++i) {
+    double value = input->data[i];
+    if (value != 0 && value != 1) {
+      PyErr_Format (PyExc_ValueError, "%s entries must be zero or one", name);
+      free (mask);
+      return 0;
+    }
+    mask[i] = (unsigned char)value;
+  }
+  *out = mask;
+  return 1;
+}
+
 /* Flatten rank <=8 tensors while preserving their row-major iteration order. */
 int
 itapy_flat_get (PyObject *object, double **out, size_t *count, const char *name)
@@ -414,6 +435,16 @@ itapy_array (PyObject *module, const double *data, size_t rows, size_t cols)
 {
   size_t shape[] = {rows, cols};
   return itapy_tensor (module, data, 2, shape);
+}
+
+/* Return a read-only numerical Array for a native byte mask. */
+PyObject *
+itapy_mask_array (PyObject *module, const unsigned char *mask, size_t rows, size_t cols)
+{
+  ita_matrix *matrix = NULL;
+  if (!itapy_status (module, ita_matrix_new (rows, cols, &matrix), NULL, NULL)) return NULL;
+  for (size_t i = 0; i < rows * cols; ++i) matrix->data[i] = mask[i];
+  return itapy_matrix (module, matrix);
 }
 
 /* Transfer Itauba matrix data into a Python owner without an additional copy. */

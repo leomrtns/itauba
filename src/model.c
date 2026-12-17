@@ -46,6 +46,10 @@ static const ita_model_info model_catalogue[] = {
     BAYES_ENTRY (BAYES, bayes),
     BAYES_ENTRY (BAYES_SMOOTH, bayes_smooth),
     BAYES_ENTRY (BAYES_EXTENDED, bayes_extended),
+    ENTRY (HUBER_MCR, huber_mcr, UNMIX),
+    ENTRY (SMOOTH_MCR, smooth_mcr, UNMIX),
+    ENTRY (POISSON_NMF, poisson_nmf, UNMIX),
+    ENTRY (STUDENT_T_FILTER, student_t_filter, STUDENT_T_FILTER),
 };
 #undef ENTRY
 #undef BAYES_ENTRY
@@ -115,6 +119,9 @@ ita_model_result_free (ita_model_result *result)
   case ITA_MODEL_RESULT_KALMAN:
     ita_kalman_result_free (result->value.kalman);
     break;
+  case ITA_MODEL_RESULT_STUDENT_T_FILTER:
+    ita_student_t_filter_result_free (result->value.student_t_filter);
+    break;
 #if ITAUBA_WITH_BAYES
   case ITA_MODEL_RESULT_BAYES:
     ita_bayes_result_free (result->value.bayes);
@@ -161,7 +168,7 @@ run_baseline (const ita_model_request *q, ita_baseline_method method, ita_model_
 
 /* Forward the input view without copying or changing any numerical policy. */
 static ita_status
-run_method (const ita_model_request *q, ita_model_result *r)
+run_method (const ita_model_request *q, const ita_model_parameters *parameters, ita_model_result *r)
 {
   const double *x = q->x, *axis = q->axis;
   size_t n = q->rows, p = q->cols, k = q->components;
@@ -234,10 +241,19 @@ run_method (const ita_model_request *q, ita_model_result *r)
     return ita_mcr (x, n, p, k, q->options.mcr, &r->value.unmix);
   case ITA_MODEL_RIDGE_MCR:
     return ita_ridge_mcr (x, n, p, k, q->options.ridge_mcr, &r->value.unmix);
+  case ITA_MODEL_HUBER_MCR:
+    return ita_huber_mcr (x, n, p, k, parameters ? parameters->huber_mcr : NULL, &r->value.unmix);
+  case ITA_MODEL_SMOOTH_MCR:
+    return ita_smooth_mcr (x, n, p, k, parameters ? parameters->smooth_mcr : NULL, &r->value.unmix);
+  case ITA_MODEL_POISSON_NMF:
+    return ita_poisson_nmf (x, n, p, k, parameters ? parameters->poisson_nmf : NULL, &r->value.unmix);
   case ITA_MODEL_PLS1:
     return ita_pls1 (x, q->options.pls1_response, n, p, k, &r->value.pls1);
   case ITA_MODEL_KALMAN:
     return ita_kalman_filter (x, n, p, q->options.kalman.observed, q->options.kalman.model, &r->value.kalman);
+  case ITA_MODEL_STUDENT_T_FILTER:
+    return ita_student_t_filter (x, n, p, q->options.kalman.observed, q->options.kalman.model,
+                                 parameters ? parameters->student_t_filter : NULL, &r->value.student_t_filter);
 #if ITAUBA_WITH_BAYES
   case ITA_MODEL_BAYES:
     return ita_bayes_fit (x, n, p, k, q->options.bayes.references, q->options.bayes.fixed_count,
@@ -288,19 +304,20 @@ keep_result (ita_status status, ita_model_result *result)
 }
 
 static ita_status
-run_request (const ita_model_request *request, ita_model_result **out)
+run_request (const ita_model_request *request, const ita_model_parameters *parameters, ita_model_result **out)
 {
   if (!out) return ITA_INVALID;
   *out = NULL;
   if (!request || !request->x || !request->rows || !request->cols) return ITA_INVALID;
   const ita_model_info *info = ita_model_get ((size_t)request->method);
   if (!info || !info->available) return ITA_INVALID;
+  if (parameters && request->method < ITA_MODEL_HUBER_MCR) return ITA_INVALID;
   if (!ita_product (request->rows, request->cols, sizeof (double))) return ITA_OVERFLOW;
   ita_model_result *result = calloc (1, sizeof (*result));
   if (!result) return ITA_ALLOC;
   result->method = info->method;
   result->kind = info->kind;
-  ita_status status = run_method (request, result);
+  ita_status status = run_method (request, parameters, result);
   if (!keep_result (status, result)) {
     ita_model_result_free (result);
     return status;
@@ -312,7 +329,16 @@ run_request (const ita_model_request *request, ita_model_result **out)
 ita_status
 ita_model_run (const ita_model_request *request, ita_model_result **out)
 {
-  ita_status status = run_request (request, out);
+  ita_status status = run_request (request, NULL, out);
+  crpx_status_report_completion (ita_to_crpx (status), __FILE__, __LINE__, __func__);
+  return status;
+}
+
+ita_status
+ita_model_run_with_parameters (const ita_model_request *request, const ita_model_parameters *parameters,
+                               ita_model_result **out)
+{
+  ita_status status = run_request (request, parameters, out);
   crpx_status_report_completion (ita_to_crpx (status), __FILE__, __LINE__, __func__);
   return status;
 }

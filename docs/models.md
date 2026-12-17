@@ -46,7 +46,7 @@ Install a [diagnostic handler](api.md#error-diagnostics) to send model outcomes 
 Call `ita_model_get(i)` for indices below `ita_model_count()` to discover names, result kinds and availability. In Python, `itauba.model_methods()` lists available names, and `itauba.run_model("fcls", x, references=references)` runs the same fit. [Python usage](python.md)
 
 ## Correction and smoothing
-The tables use lower-case selector names from Python. In C, prefix their upper-case forms with `ITA_MODEL_`. Fields in the middle column are under `request.options` unless listed as a top-level field. The last column shows the member under `result->value`.
+The tables use lower-case selector names from Python. In C, prefix their upper-case forms with `ITA_MODEL_`. Fields in the middle column are under `request.options` unless listed as top-level fields or members of the extended `parameters` union. The last column shows the member under `result->value`.
 
 | Selector | Inputs and options | C result and guide |
 | --- | --- | --- |
@@ -60,6 +60,30 @@ The tables use lower-case selector names from Python. In C, prefix their upper-c
 | `local_background`, `local_background_coords` | Fields under `background`. Set `neighbours` and optional `weights`, or `coordinates`, `dimensions`, `mask` and `weighted` (1). Both use `k` (1) and `strength` (1) | `matrix`. [Local backgrounds](signals.md#background-correction) |
 
 ## Mixtures, extraction and calibration
+
+To customise a Huber, smooth, Poisson or Student-t fit in C, pass its typed options through `ita_model_parameters`. The options are borrowed during the call. For example, reuse `x` and `references` from the first example to fit with a Huber threshold of 0.2 intensity units.
+
+```c
+ita_model_request request = ita_model_request_default(ITA_MODEL_HUBER_MCR);
+request.x = x;
+request.rows = 2;
+request.cols = 2;
+request.components = 2;
+
+ita_huber_mcr_options huber = ita_huber_mcr_options_default();
+huber.mcr.fixed = references;
+huber.mcr.fixed_count = 2;
+huber.delta = 0.2;
+ita_model_parameters parameters = {.huber_mcr = &huber};
+
+ita_model_result *result = NULL;
+ita_status status = ita_model_run_with_parameters(&request, &parameters, &result);
+if (status != ITA_OK) fprintf(stderr, "%s\n", ita_status_string(status));
+ita_model_result_free(result);
+```
+
+`ita_model_run` uses the defaults for these four methods. [Worked comparisons](noisy-measurements.md)
+
 | Selector | Inputs and options | C result and guide |
 | --- | --- | --- |
 | `pca` | Optional `pca` SVD controls | `pca` with means, scores, loadings and variance ratios. [PCA](analysis.md#principal-components) |
@@ -67,12 +91,16 @@ The tables use lower-case selector names from Python. In C, prefix their upper-c
 | `vca`, `fippi` | Optional `vca` or `fippi` settings. FIPPI uses `components` as its starting count | `extraction`. [VCA and FIPPI](extraction.md) |
 | `ucls`, `nnls`, `fcls` | `fit.references`, optional `fit.control`. NNLS enforces non-negativity, FCLS also enforces unit sum | `unmix` with contributions, copied spectra and residuals. [Fixed-reference fitting](unmixing.md) |
 | `mcr`, `ridge_mcr` | `mcr` or `ridge_mcr` settings for initial and fixed spectra, constraints and penalties | `unmix` with both factors, residuals and objective history. [MCR](unmixing.md#alternating-factorisation) |
+| `huber_mcr` | `parameters.huber_mcr` for threshold, optional channel weights and a mask | `unmix` with a robust loss history. [Huber MCR](unmixing.md#huber-mcr-als) |
+| `smooth_mcr` | `parameters.smooth_mcr` for roughness and ridge penalties | `unmix` with regularised spectra and a penalised history. [Smooth MCR](unmixing.md#smooth-mcr-als) |
+| `poisson_nmf` | Non-negative counts. `parameters.poisson_nmf` for known background, fixed spectra and controls | `unmix` with count residuals and a half-deviance history. [Poisson factors](unmixing.md#poisson-non-negative-factorisation) |
 | `pls1` | `pls1_response`, one label per row | `pls1` with means, coefficients and intercept. [PLS1](calibration.md) |
 
 ## State and posterior models
 | Selector | Inputs and options | C result and guide |
 | --- | --- | --- |
 | `kalman` | Time-ordered observations, `kalman.model`, optional `kalman.observed` mask | `kalman` with predicted and filtered moments. [Kalman](kalman.md) |
+| `student_t_filter` | Same inputs as `kalman`. `parameters.student_t_filter` controls the tail, particles and seed | `student_t_filter` with particle moment estimates and effective sample sizes. [Student-t filtering](kalman.md#student-t-particle-filtering) |
 | `bayes` | Fields under `bayes` for `references`, `initial_s`, `fixed_count` and sampler `parameters` | `bayes` with factor, noise and optional baseline draws. [Bayesian factors](bayesian.md) |
 | `bayes_smooth` | `bayes_smooth.prior_mean`, `bayes_smooth.parameters`. Spline priors need a physical `axis` | `bayes_smooth` with baseline draws. [Bayesian baselines](bayesian-smoothing.md) |
 | `bayes_extended` | Fields under `bayes_extended` include `reference_mean`, `groups` (1), `group_ids`, `fixed_a`, `fixed_count`, sampler `parameters` | `bayes_extended` with contributions, uncertain spectra and noise draws. [Uncertain references](bayesian-extensions.md) |

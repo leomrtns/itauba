@@ -97,6 +97,69 @@ optional_dispatch (void)
   }
 }
 
+static void
+new_unmixing_methods (void)
+{
+  const double x[] = {2, 4, 2, 4, 8, 4};
+  const double reference[] = {1, 2, 1};
+  const ita_model_method methods[] = {ITA_MODEL_HUBER_MCR, ITA_MODEL_SMOOTH_MCR, ITA_MODEL_POISSON_NMF};
+  const char *names[] = {"huber_mcr", "smooth_mcr", "poisson_nmf"};
+  ita_huber_mcr_options huber = ita_huber_mcr_options_default ();
+  ita_smooth_mcr_options smooth = ita_smooth_mcr_options_default ();
+  ita_poisson_options poisson = ita_poisson_options_default ();
+  huber.mcr.fixed_count = smooth.mcr.fixed_count = poisson.fixed_count = 1;
+  huber.mcr.fixed = smooth.mcr.fixed = poisson.fixed = reference;
+  const ita_model_parameters parameters[] = {{.huber_mcr = &huber}, {.smooth_mcr = &smooth}, {.poisson_nmf = &poisson}};
+  for (size_t j = 0; j < sizeof (methods) / sizeof (methods[0]); ++j) {
+    const ita_model_info *info = ita_model_get (methods[j]);
+    assert (info && info->available && strcmp (names[j], info->name) == 0);
+    ita_model_request request = ita_model_request_default (methods[j]);
+    request.x = x;
+    request.rows = 2;
+    request.cols = 3;
+    request.components = 1;
+    ita_model_result *result = NULL;
+    ita_status status = ita_model_run (&request, &result);
+    assert ((status == ITA_OK || status == ITA_CONVERGENCE) && result);
+    assert (result->kind == ITA_MODEL_RESULT_UNMIX && result->method == methods[j]);
+    ita_model_result_free (result);
+    status = ita_model_run_with_parameters (&request, &parameters[j], &result);
+    assert ((status == ITA_OK || status == ITA_CONVERGENCE) && result);
+    assert (result->report.objective == result->value.unmix->report.objective);
+    assert (memcmp (result->value.unmix->s->data, reference, sizeof (reference)) == 0);
+    ita_model_result_free (result);
+  }
+
+  ita_model_request difference = request_for (ITA_MODEL_DIFFERENCE);
+  ita_model_result *result = NULL;
+  assert (ita_model_run_with_parameters (&difference, parameters, &result) == ITA_INVALID && !result);
+}
+
+static void
+student_t_dispatch (void)
+{
+  const double y[] = {6}, observation[] = {1}, scale[] = {1}, mean[] = {2}, variance[] = {0};
+  const ita_kalman_model model = {.states = 1, .observation = observation, .measurement_covariance = scale,
+                                  .initial_mean = mean, .initial_covariance = variance};
+  ita_model_request request = ita_model_request_default (ITA_MODEL_STUDENT_T_FILTER);
+  request.x = y;
+  request.rows = request.cols = 1;
+  request.options.kalman.model = &model;
+  ita_model_result *result = NULL;
+  assert (ita_model_run (&request, &result) == ITA_OK && result);
+  assert (result->kind == ITA_MODEL_RESULT_STUDENT_T_FILTER);
+  assert (fabs (result->value.student_t_filter->filtered_mean[0] - 2) < 1e-12);
+  ita_model_result_free (result);
+
+  ita_student_t_filter_options options = ita_student_t_filter_default ();
+  options.particles = 32;
+  const ita_model_parameters parameters = {.student_t_filter = &options};
+  assert (ita_model_run_with_parameters (&request, &parameters, &result) == ITA_OK && result);
+  assert (result->value.student_t_filter->particles == 32);
+  assert (result->value.student_t_filter->observed_count[0] == 1);
+  ita_model_result_free (result);
+}
+
 struct model_log {
   unsigned counts[CRPX_ERROR_INCREASE + 1];
   int reenter;
@@ -156,6 +219,14 @@ dispatch_diagnostics (void)
   assert (log.counts[CRPX_OK] == 2 && temporary.counts[CRPX_OK] == 0);
   assert (crpx_status_last_error () == CRPX_ERROR_INVALID_ARGUMENT);
   ita_model_result_free (result);
+
+  ita_model_request huber = request_for (ITA_MODEL_HUBER_MCR);
+  huber.components = 1;
+  ita_huber_mcr_options robust = ita_huber_mcr_options_default ();
+  robust.delta = 0;
+  const ita_model_parameters parameters = {.huber_mcr = &robust};
+  assert (ita_model_run_with_parameters (&huber, &parameters, &result) == ITA_INVALID && !result);
+  assert (log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 1);
   crpx_status_clear_error ();
   assert (crpx_status_last_error () == CRPX_OK);
 
@@ -164,7 +235,7 @@ dispatch_diagnostics (void)
   assert (ita_model_run (&difference, &result) == ITA_OK && result);
   ita_model_result_free (result);
   assert (ita_model_run (NULL, &result) == ITA_INVALID && !result);
-  assert (log.counts[CRPX_OK] == 2 && log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 0);
+  assert (log.counts[CRPX_OK] == 2 && log.counts[CRPX_ERROR_INVALID_ARGUMENT] == 1);
   assert (crpx_status_last_error () == CRPX_ERROR_INVALID_ARGUMENT);
   crpx_status_clear_error ();
   crpx_status_set_handler (original.callback, original.user_data);
@@ -182,6 +253,8 @@ main (void)
   baseline_dispatch ();
   fit_dispatch ();
   optional_dispatch ();
+  new_unmixing_methods ();
+  student_t_dispatch ();
   dispatch_diagnostics ();
 
   ita_model_request request = request_for ((ita_model_method)ita_model_count ());

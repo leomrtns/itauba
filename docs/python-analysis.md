@@ -25,7 +25,7 @@ ridge_fit = itauba.run_model(
 
 Use `ucls` for signed coefficients, `nnls` for nonnegative coefficients and `fcls` for nonnegative coefficients that sum to one per row. All three take `references[k,p]` with full row rank. The typed `fit(x, references, method="nnls", control=None)` accepts the same names.
 
-Use `mcr` or `ridge_mcr` to estimate both contributions and spectra. They accept `components` and these `options`:
+Use `mcr`, `ridge_mcr`, `huber_mcr` or `smooth_mcr` to estimate both contributions and spectra. Pass `components` and an optional `options` dictionary.
 
 | Option | What it changes |
 | --- | --- |
@@ -34,9 +34,22 @@ Use `mcr` or `ridge_mcr` to estimate both contributions and spectra. They accept
 | `fixed` | Reference spectra to hold fixed from the first component onwards. |
 | `initial_s` | Starting spectra for all components. If omitted, `seed` sets reproducible initialisation. |
 | `control`, `inner` | Stopping controls for outer updates and nested least-squares fits. |
-| `lambda_a`, `lambda_s` | Ridge MCR only. Both default to .001. They penalise squared contributions and squared free spectra, respectively. |
+| `lambda_a`, `lambda_s` | Ridge and smooth MCR. Both default to .001. They penalise squared contributions and squared free spectra, respectively. |
+| `smoothness` | Smooth MCR. Defaults to 1. Penalises second differences across free spectral channels. Use positive ridge weights when fitting free spectra with positive smoothness. |
+| `delta`, `weights`, `observed` | Huber MCR. The positive threshold `delta` defaults to 1. Optional nonnegative `weights` have one value per channel. Supply a 0/1 `observed` mask with the shape of `x` to omit entries. |
 
-Read `a[n,k]`, `s[k,p]` and signed `residual[n,p]` from each result. Fixed-reference fits return one objective in `history`. MCR also records every complete outer update and reports the latest inner solve in `inner_report`. Ridge objectives include the penalties. A solver limit can retain usable factors. Inspect the report before using them. [Fitting objectives, ambiguities and defaults](unmixing.md)
+Read `a[n,k]`, `s[k,p]` and signed `residual[n,p]` from each result. Huber MCR gives NaN residuals for masked entries and channels with zero weight. Fixed-reference fits return one objective in `history`. MCR also records every complete outer update and reports the latest inner solve in `inner_report`. Ridge and smooth MCR include the penalties in their objectives. A solver limit can retain usable factors. Inspect the report before using them. [Fitting objectives, ambiguities and defaults](unmixing.md)
+
+## Factor count data with Poisson NMF
+```python
+counts = [[4, 5], [6, 9]]
+count_fit = itauba.run_model(
+    "poisson_nmf", counts, components=1,
+    options={"fixed": [[1, 2]], "background": [2, 1]},
+)
+```
+
+Pass nonnegative observations in the original count scale. `background` is a known mean count per channel, supplied as one row for all observations or a matrix that matches `counts`. It defaults to zero. `fixed` holds leading spectra exactly, and `initial_s` starts the free spectra. The typed `poisson_nmf` function accepts the same inputs. Half the Poisson deviance is recorded in `report` and `history`. The residual is the observed count minus the fitted mean including background. [Poisson model and assumptions](unmixing.md)
 
 ## Calibrate a quantitative response with PLS1
 ```python
