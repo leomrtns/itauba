@@ -4,8 +4,8 @@
    Both headers must coexist and their adapters must preserve dimensions, recoverable failures and the previous explicit-state random
    sequence. */
 #include <itauba/core.h>
-#include <numerics.h>
-#include <random_stream.h>
+#include <curupixa/numerics.h>
+#include <curupixa/random_stream.h>
 #include <assert.h>
 #include <math.h>
 

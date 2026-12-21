@@ -3,7 +3,7 @@
    \brief Preserve Itauba's array-based least-squares API over Curupixa's shared QR kernel.
    Only this small adapter is linked by a QR client; no tree or Bayesian code is required. */
 #include "foundation_internal.h"
-#include <numerics.h>
+#include <curupixa/numerics.h>
 
 /* Delegate pivoted QR to the single maintained implementation in Curupixa. */
 ita_status

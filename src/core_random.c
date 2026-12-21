@@ -4,7 +4,7 @@
    SplitMix64 state layout and seeded sequences are preserved. No logging context, process-global stream, hidden cache or implicit entropy
    source is introduced. */
 #include "internal.h"
-#include <random_stream.h>
+#include <curupixa/random_stream.h>
 
 /* Every seed, including zero, denotes an explicit reproducible stream. */
 void

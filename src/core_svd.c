@@ -3,7 +3,7 @@
    \brief Adapt Curupixa's shared thin SVD and its stopping report to Itauba's API.
    Factors retain the existing row-major dimensions and numerical stopping controls. */
 #include "foundation_internal.h"
-#include <numerics.h>
+#include <curupixa/numerics.h>
 
 /* Map stopping reasons explicitly: neither library promises matching enum values. */
 static ita_stop_reason

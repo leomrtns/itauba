@@ -5,7 +5,7 @@
    prerequisites. */
 #include "itauba/analysis.h"
 #include "internal.h"
-#include <prob_distribution.h>
+#include <curupixa/prob_distribution.h>
 
 ita_extract_options
 ita_extract_options_default (void)
