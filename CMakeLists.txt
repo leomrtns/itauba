@@ -24,7 +24,12 @@ elseif(CURUPIXA_USE_SYSTEM)
   if(SKBUILD)
     message(FATAL_ERROR "Python wheels build Curupixa from source. Use FETCHCONTENT_SOURCE_DIR_CURUPIXA for a local checkout.")
   endif()
-  find_package(curupixa 0.2.1 CONFIG REQUIRED COMPONENTS core)
+  # Curupixa's package version policy covers its changing tree APIs as well.
+  # Our core dependency accepts newer minor releases.
+  find_package(curupixa CONFIG REQUIRED COMPONENTS core)
+  if(curupixa_VERSION VERSION_LESS 0.2.1)
+    message(FATAL_ERROR "Itauba requires Curupixa core 0.2.1 or later")
+  endif()
 else()
   set(CURUPIXA_BUILD_PHYLOGENETICS OFF)
   set(CURUPIXA_BUILD_GENE_SPECIES OFF)

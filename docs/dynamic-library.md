@@ -20,7 +20,9 @@ Itauba uses a parent project's `curupixa::core` target when available. Otherwise
 | --- | --- |
 | Upstream checkout | Default. CMake fetches it with `FetchContent`. |
 | Current local checkout, including offline builds | `-DFETCHCONTENT_SOURCE_DIR_CURUPIXA=/absolute/path/to/curupixa` |
-| Installed Curupixa 0.2.1 or later | `-DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH=/absolute/path/to/curupixa-prefix` |
+| Installed Curupixa core 0.2.1 or later | `-DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH=/absolute/path/to/curupixa-prefix` |
+
+Itauba checks the minimum Curupixa version after package discovery. This allows newer minor releases of the core, including 0.4, whose numerical API remains compatible.
 
 ## CMake consumer
 Save the [model example](models.md#run-a-model-in-c) as `compare.c` in a separate directory. Create a `CMakeLists.txt` with the following contents.
