@@ -25,7 +25,7 @@ Repository = "https://github.com/leomrtns/itauba"
 cmake.version = ">=3.21"
 # CMake installs the Python package and the native development prefix.
 wheel.packages = []
-sdist.include = ["CMakeLists.txt", "cmake/**", "src/**", "include/**", "python/**", "docs/**", "tools/**", "tests/**", "examples/**", "LICENSE"]
+sdist.include = ["CMakeLists.txt", "cmake/**", "src/**", "include/**", "python/**", "docs/**", "tools/**", "tests/**", "examples/**", "assets/**", "AGENTS.md", "LICENSE"]
 
 [tool.scikit-build.cmake.define]
 BUILD_TESTING = "OFF"

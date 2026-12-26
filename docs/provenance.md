@@ -8,6 +8,9 @@ We inspected the supported Specimage operations at revision `2bac0e2a49d90874cd8
 
 Build and test tools retain their own licences. NumPy and SciPy provide optional numerical test oracles. [Validation](validation.md)
 
+## Logo
+The official vector sailing ship and its dark-background variant are provided under CC0, as recorded in the supplied asset notes. The design was inspired by the British Library’s public-domain digitisation of scanned page 18 of *Album du Jeune Voyageur … Illustré par L. Lassalle* (Paris, 1853). The catalogue credits Louis Lassalle and Michel Möring and identifies shelfmark **Digital Store 10027.i.10**. The scanned page number may differ from the printed pagination. [British Library source image](https://www.flickr.com/photos/britishlibrary/11233517033/in/album-72157639804990613) · [Original asset notes](https://github.com/leomrtns/itauba/blob/main/assets/readme.txt)
+
 ## Mathematical references
 1. Savitzky, A. and Golay, M. J. E. (1964). Smoothing and differentiation of data by simplified least squares procedures. *Analytical Chemistry* **36**, 1627–1639. [doi:10.1021/ac60214a047](https://doi.org/10.1021/ac60214a047). Local polynomial filtering and differentiation.
 2. Eilers, P. H. C. and Boelens, H. F. M. (2005). *Baseline correction with asymmetric least squares smoothing*. Technical report. Asymmetric penalised least-squares baseline estimation. This report is commonly circulated without a journal DOI; the implemented index-based second-difference objective is stated explicitly in the signal guide.

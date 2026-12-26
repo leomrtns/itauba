@@ -151,6 +151,8 @@ install: all
 	cp -R $(CORE_PREFIX)/share/licenses/curupixa $(DESTDIR)$(PREFIX)/share/licenses/
 	$(if $(EXAMPLES),install -m 755 $(EXAMPLES) $(DESTDIR)$(PREFIX)/bin/,@echo 'Examples disabled')
 	install -m 644 LICENSE $(DESTDIR)$(PREFIX)/share/doc/itauba/
+	install -d $(DESTDIR)$(PREFIX)/share/doc/itauba/assets
+	install -m 644 assets/logo.itauba-vector.svg assets/logo.itauba-vector-dark.svg assets/readme.txt $(DESTDIR)$(PREFIX)/share/doc/itauba/assets/
 	install -m 644 README.md $(DESTDIR)$(PREFIX)/share/doc/itauba/README-project.md
 	cd docs && find . -type f \( -name '*.md' -o -name '*.html' -o -name '*.css' -o -name '*.png' -o -name '*.py' -o -name '*.c' -o -name '.nojekyll' \) \
 		-exec sh -c 'target=$$1; shift; for source do dest="$$target/$$source"; install -d "$${dest%/*}" && install -m 644 "$$source" "$$dest" || exit; done' sh '$(abspath $(DESTDIR)$(PREFIX))/share/doc/itauba' {} +

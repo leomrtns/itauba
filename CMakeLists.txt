@@ -269,6 +269,8 @@ install(TARGETS itauba EXPORT itaubaTargets
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES assets/logo.itauba-vector.svg assets/logo.itauba-vector-dark.svg assets/readme.txt
+  DESTINATION ${CMAKE_INSTALL_DOCDIR}/assets)
 install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME README-project.md)
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING
   PATTERN "*.md" PATTERN "*.html" PATTERN "*.css" PATTERN "*.png" PATTERN "*.py" PATTERN "*.c" PATTERN ".nojekyll")
